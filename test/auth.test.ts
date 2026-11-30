@@ -6,6 +6,9 @@
 import { describe, it, expect, vi } from 'vitest';
 import {
   ApiKeyAuthProvider,
+  SupabaseAuthProvider,
+  getAuthProvider,
+  createTestJwt,
   DEV_AUTH_USER_ID,
   DEV_MERCHANT_EMAIL,
 } from '../src/modules/auth/auth.service.js';
@@ -108,6 +111,150 @@ describe('Step 32: ApiKeyAuthProvider Implementation', () => {
     expect(result?.authUserId).toBe('custom-merchant-api-key-99');
     expect(result?.merchantId).toBe('m-uuid-12345');
     expect(result?.email).toBe('custom@merchant.com');
+  });
+});
+
+describe('Step 33: SupabaseAuthProvider JWT Verification', () => {
+  const jwtSecret = 'test-supabase-jwt-secret-at-least-32-chars';
+  const mockPrisma = {
+    merchant: {
+      findUnique: vi.fn().mockResolvedValue(null),
+    },
+  } as unknown as typeof prisma;
+
+  const provider = new SupabaseAuthProvider({ jwtSecret }, mockPrisma);
+
+  it('should verify a valid HS256 Supabase JWT and extract claims', async () => {
+    const token = createTestJwt(
+      {
+        sub: 'supa-user-uuid-123',
+        email: 'alice@supabase.io',
+        role: 'authenticated',
+        exp: Math.floor(Date.now() / 1000) + 3600, // 1 hour in the future
+      },
+      jwtSecret,
+    );
+
+    const result = await provider.verifyToken(token);
+    expect(result).not.toBeNull();
+    expect(result?.authUserId).toBe('supa-user-uuid-123');
+    expect(result?.email).toBe('alice@supabase.io');
+    expect(result?.role).toBe('authenticated');
+  });
+
+  it('should support Authorization header with Bearer prefix', async () => {
+    const token = createTestJwt(
+      {
+        sub: 'supa-bearer-user',
+        email: 'bearer@supabase.io',
+        exp: Math.floor(Date.now() / 1000) + 3600,
+      },
+      jwtSecret,
+    );
+
+    const result = await provider.authenticate({ token: `Bearer ${token}` });
+    expect(result).not.toBeNull();
+    expect(result?.authUserId).toBe('supa-bearer-user');
+  });
+
+  it('should reject expired tokens', async () => {
+    const expiredToken = createTestJwt(
+      {
+        sub: 'expired-user',
+        email: 'expired@supabase.io',
+        exp: Math.floor(Date.now() / 1000) - 120, // 2 minutes ago
+      },
+      jwtSecret,
+    );
+
+    const result = await provider.verifyToken(expiredToken);
+    expect(result).toBeNull();
+  });
+
+  it('should reject tokens signed with a different secret', async () => {
+    const wrongSecretToken = createTestJwt(
+      {
+        sub: 'tampered-user',
+        email: 'tampered@supabase.io',
+        exp: Math.floor(Date.now() / 1000) + 3600,
+      },
+      'attacker-different-secret-key-1234',
+    );
+
+    const result = await provider.verifyToken(wrongSecretToken);
+    expect(result).toBeNull();
+  });
+
+  it('should reject malformed or non-JWT tokens', async () => {
+    expect(await provider.verifyToken('not.a.valid.jwt.signature')).toBeNull();
+    expect(await provider.verifyToken('only-one-part')).toBeNull();
+    expect(await provider.verifyToken('')).toBeNull();
+  });
+
+  it('should link merchantId when database merchant exists with matching authUserId', async () => {
+    const mockMerchant = {
+      id: 'merchant-db-id-777',
+      authUserId: 'supa-merchant-sub',
+      email: 'merchant@domain.com',
+      name: 'Registered Merchant',
+      businessName: 'Registered LLC',
+      walletAddress: 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5',
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+
+    const customPrisma = {
+      merchant: {
+        findUnique: vi.fn().mockResolvedValue(mockMerchant),
+      },
+    } as unknown as typeof prisma;
+
+    const customProvider = new SupabaseAuthProvider({ jwtSecret }, customPrisma);
+    const token = createTestJwt(
+      {
+        sub: 'supa-merchant-sub',
+        email: 'merchant@domain.com',
+        exp: Math.floor(Date.now() / 1000) + 3600,
+      },
+      jwtSecret,
+    );
+
+    const result = await customProvider.verifyToken(token);
+    expect(result?.merchantId).toBe('merchant-db-id-777');
+  });
+});
+
+describe('Step 34: Authentication Provider Factory (getAuthProvider)', () => {
+  const mockPrisma = {
+    merchant: {
+      findUnique: vi.fn().mockResolvedValue(null),
+    },
+  } as unknown as typeof prisma;
+
+  it('should instantiate ApiKeyAuthProvider when mode is "api_key" (case-insensitive)', () => {
+    const provider1 = getAuthProvider('api_key', mockPrisma);
+    expect(provider1).toBeInstanceOf(ApiKeyAuthProvider);
+    expect(provider1.mode).toBe('api_key');
+
+    const provider2 = getAuthProvider('API_KEY', mockPrisma);
+    expect(provider2).toBeInstanceOf(ApiKeyAuthProvider);
+  });
+
+  it('should instantiate SupabaseAuthProvider when mode is "supabase"', () => {
+    const provider = getAuthProvider('supabase', mockPrisma, { jwtSecret: 'test-secret' });
+    expect(provider).toBeInstanceOf(SupabaseAuthProvider);
+    expect(provider.mode).toBe('supabase');
+  });
+
+  it('should default to envConfig.AUTH_MODE when called without mode argument', () => {
+    const defaultProvider = getAuthProvider(undefined, mockPrisma);
+    expect(defaultProvider.mode).toBe(envConfig.AUTH_MODE);
+  });
+
+  it('should throw an error for unsupported AUTH_MODE', () => {
+    expect(() => getAuthProvider('oauth2', mockPrisma)).toThrow(
+      /Unsupported AUTH_MODE: "oauth2"/,
+    );
   });
 });
 
