@@ -4,6 +4,7 @@
  */
 
 import { describe, it, expect, vi } from 'vitest';
+import type { Request, Response, NextFunction } from 'express';
 import {
   ApiKeyAuthProvider,
   SupabaseAuthProvider,
@@ -15,6 +16,11 @@ import {
 import { IAuthProvider, AuthContext } from '../src/modules/auth/auth.interface.js';
 import { envConfig } from '../src/config/env.js';
 import { prisma } from '../src/config/prisma.js';
+import {
+  extractCredentials,
+  createAuthMiddleware,
+  authMiddleware,
+} from '../src/middleware/auth.middleware.js';
 
 describe('Step 31: Pluggable IAuthProvider Interface & AuthContext', () => {
   it('should verify ApiKeyAuthProvider implements IAuthProvider contract', () => {
@@ -258,7 +264,175 @@ describe('Step 34: Authentication Provider Factory (getAuthProvider)', () => {
   });
 });
 
+describe('Step 35: Credential Extraction & authMiddleware 401 Rejections', () => {
+  function createMockReqRes(headers: Record<string, string | string[] | undefined> = {}) {
+    const req = {
+      headers: { ...headers },
+      user: undefined,
+    } as unknown as Request;
+
+    let statusCode = 200;
+    let responseBody: unknown = null;
+
+    const res = {
+      status: vi.fn((code: number) => {
+        statusCode = code;
+        return res;
+      }),
+      json: vi.fn((data: unknown) => {
+        responseBody = data;
+        return res;
+      }),
+    } as unknown as Response;
+
+    const next = vi.fn() as unknown as NextFunction;
+
+    return { req, res, next, getStatus: () => statusCode, getBody: () => responseBody };
+  }
+
+  it('should extract Bearer token and X-API-Key from request headers', () => {
+    // Bearer token
+    const req1 = { headers: { authorization: 'Bearer my-jwt-token' } } as Request;
+    expect(extractCredentials(req1)).toEqual({ token: 'my-jwt-token', apiKey: undefined });
+
+    // Raw Authorization token
+    const req2 = { headers: { authorization: 'raw-token-123' } } as Request;
+    expect(extractCredentials(req2)).toEqual({ token: 'raw-token-123', apiKey: undefined });
+
+    // X-API-Key header
+    const req3 = { headers: { 'x-api-key': 'merchant-key-xyz' } } as Request;
+    expect(extractCredentials(req3)).toEqual({ token: undefined, apiKey: 'merchant-key-xyz' });
+
+    // Array header value
+    const req4 = { headers: { 'x-api-key': ['key-from-array'] } } as Request;
+    expect(extractCredentials(req4)).toEqual({ token: undefined, apiKey: 'key-from-array' });
+
+    // Missing headers
+    const req5 = { headers: {} } as Request;
+    expect(extractCredentials(req5)).toEqual({ token: undefined, apiKey: undefined });
+  });
+
+  it('should reject requests with 401 Unauthorized when auth headers are completely missing', async () => {
+    const { req, res, next, getStatus, getBody } = createMockReqRes({});
+    const middleware = createAuthMiddleware();
+
+    await middleware(req, res, next);
+
+    expect(next).not.toHaveBeenCalled();
+    expect(getStatus()).toBe(401);
+    expect(getBody()).toMatchObject({
+      error: 'Unauthorized',
+      message: expect.stringContaining('Missing authentication credentials'),
+    });
+  });
+
+  it('should reject requests with 401 Unauthorized when credentials fail verification', async () => {
+    const mockProvider: IAuthProvider = {
+      mode: 'api_key',
+      authenticate: vi.fn().mockResolvedValue(null),
+      verifyApiKey: vi.fn().mockResolvedValue(null),
+      verifyToken: vi.fn().mockResolvedValue(null),
+    };
+
+    const { req, res, next, getStatus, getBody } = createMockReqRes({
+      'x-api-key': 'invalid-secret-key',
+    });
+
+    const middleware = createAuthMiddleware(mockProvider);
+    await middleware(req, res, next);
+
+    expect(next).not.toHaveBeenCalled();
+    expect(getStatus()).toBe(401);
+    expect(getBody()).toMatchObject({
+      error: 'Unauthorized',
+      message: 'Invalid or expired authentication credentials.',
+    });
+  });
+});
+
+describe('Step 36: Context Attachment to req.user & Identity Forwarding', () => {
+  function createMockReqRes(headers: Record<string, string | string[] | undefined> = {}) {
+    const req = {
+      headers: { ...headers },
+      user: undefined,
+    } as unknown as Request;
+
+    let statusCode = 200;
+    let responseBody: unknown = null;
+
+    const res = {
+      status: vi.fn((code: number) => {
+        statusCode = code;
+        return res;
+      }),
+      json: vi.fn((data: unknown) => {
+        responseBody = data;
+        return res;
+      }),
+    } as unknown as Response;
+
+    const next = vi.fn() as unknown as NextFunction;
+
+    return { req, res, next, getStatus: () => statusCode, getBody: () => responseBody };
+  }
+
+  it('should attach authenticated context to req.user and call next() on successful API key auth', async () => {
+    const expectedContext: AuthContext = {
+      authUserId: DEV_AUTH_USER_ID,
+      email: DEV_MERCHANT_EMAIL,
+      merchantId: 'merchant-test-id',
+      role: 'merchant',
+    };
+
+    const mockProvider: IAuthProvider = {
+      mode: 'api_key',
+      authenticate: vi.fn().mockResolvedValue(expectedContext),
+      verifyApiKey: vi.fn().mockResolvedValue(expectedContext),
+      verifyToken: vi.fn().mockResolvedValue(expectedContext),
+    };
+
+    const { req, res, next } = createMockReqRes({
+      'x-api-key': envConfig.DEV_API_KEY,
+    });
+
+    const middleware = createAuthMiddleware(mockProvider);
+    await middleware(req, res, next);
+
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(req.user).toBeDefined();
+    expect(req.user?.authUserId).toBe(DEV_AUTH_USER_ID);
+    expect(req.user?.email).toBe(DEV_MERCHANT_EMAIL);
+    expect(req.user?.merchantId).toBe('merchant-test-id');
+    expect(req.user?.role).toBe('merchant');
+  });
+
+  it('should attach authenticated context to req.user on successful Supabase Bearer token auth', async () => {
+    const jwtContext: AuthContext = {
+      authUserId: 'supa-user-uuid-999',
+      email: 'merchant@supabase.test',
+      merchantId: 'db-merchant-999',
+      role: 'authenticated',
+    };
+
+    const mockProvider: IAuthProvider = {
+      mode: 'supabase',
+      authenticate: vi.fn().mockResolvedValue(jwtContext),
+      verifyApiKey: vi.fn().mockResolvedValue(jwtContext),
+      verifyToken: vi.fn().mockResolvedValue(jwtContext),
+    };
+
+    const { req, res, next } = createMockReqRes({
+      authorization: 'Bearer valid.jwt.token',
+    });
+
+    const middleware = createAuthMiddleware(mockProvider);
+    await middleware(req, res, next);
+
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(req.user).toEqual(jwtContext);
+  });
+});
+
 describe('Stage 4: Pending Integration Suites', () => {
   it.todo('tenant isolation: merchant A cannot access, view, or modify invoices of merchant B');
-  it.todo('missing auth headers: returns 401 Unauthorized');
 });

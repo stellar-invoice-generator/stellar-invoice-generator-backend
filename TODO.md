@@ -48,8 +48,8 @@ For the complete granular breakdown, see [100_step_implementation_plan.md](file:
 - [x] **Step 32**: Implement `ApiKeyAuthProvider` in `src/modules/auth/auth.service.ts` checking `DEV_API_KEY` or merchant API keys.
 - [x] **Step 33**: Implement `SupabaseAuthProvider` in `src/modules/auth/auth.service.ts` for JWT verification.
 - [x] **Step 34**: Implement auth provider factory in `src/modules/auth/auth.service.ts` switching based on `AUTH_MODE`.
-- [ ] **Step 35**: Implement `authMiddleware` in `src/middleware/auth.middleware.ts` extracting Bearer token or `X-API-Key`.
-- [ ] **Step 36**: Attach authenticated `merchantId` and `authUserId` to Express `req.user`.
+- [x] **Step 35**: Implement `authMiddleware` in `src/middleware/auth.middleware.ts` extracting Bearer token or `X-API-Key`.
+- [x] **Step 36**: Attach authenticated `merchantId` and `authUserId` to Express `req.user`.
 - [ ] **Step 37**: Implement Zod validation middleware `validateBody(schema)` in `src/middleware/validate.middleware.ts`.
 - [ ] **Step 38**: Implement centralized error handling middleware in `src/middleware/errorHandler.middleware.ts`.
 - [ ] **Step 39**: Mount global middleware (helmet, cors, pino-http, errorHandler) in `src/server.ts`.
