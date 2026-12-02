@@ -1,18 +1,34 @@
 /**
- * @file apps/api/src/modules/auth/auth.controller.ts
- * @summary HTTP request handler for merchant authentication and identity sessions.
+ * @file src/modules/auth/auth.controller.ts
+ * @summary HTTP request handlers for merchant authentication and active session inspection.
  * 
  * Purpose:
- *   Handles login, registration callbacks, session validation, and returns the active merchant context.
+ *   Returns the authenticated merchant context attached by authMiddleware on protected routes.
  * 
  * Inputs:
- *   - Express Request (credentials, headers).
+ *   - Express Request (with populated req.user).
  * 
  * Outputs:
- *   - Express Response (HTTP status codes, session tokens, merchant profile).
+ *   - JSON response containing authenticated merchant identity details.
  * 
  * Interacting Modules:
- *   - Calls auth.service.ts.
  *   - Bound to endpoints in auth.routes.ts.
  */
 
+import { Request, Response } from 'express';
+import { UnauthorizedError } from '../../middleware/errorHandler.middleware.js';
+
+/**
+ * GET /api/v1/auth/me
+ * Returns the currently authenticated merchant/user context attached by authMiddleware.
+ */
+export function getMe(req: Request, res: Response): void {
+  if (!req.user) {
+    throw new UnauthorizedError('Authentication context missing from request.');
+  }
+
+  res.status(200).json({
+    status: 'ok',
+    user: req.user,
+  });
+}

@@ -1,24 +1,139 @@
 /**
- * @file apps/api/src/server.ts
- * @summary HTTP REST API entry point for StellarInvoice.
+ * @file src/server.ts
+ * @summary HTTP REST API Express application factory and server entrypoint.
  * 
  * Purpose:
- *   - Initializes Express application, security headers (helmet), CORS, body parsers, and pino-http.
- *   - Mounts health check endpoints:
- *       GET /health
- *       GET /health/listener (reports listener stream status and cursor lag)
- *   - Mounts API modules under /api/v1 (auth, merchants, customers, invoices, payments, dashboard, webhooks).
- *   - Attaches centralized error handler.
- *   - Starts HTTP listener on envConfig.API_PORT.
+ *   [Step 39] Initializes Express application with global security, CORS, JSON body parsing,
+ *   structured HTTP logging (pino-http), baseline health endpoints, API routes, and centralized
+ *   error-handling middleware.
  * 
  * Inputs:
- *   - envConfig from config/env.ts, Prisma client from config/prisma.ts.
+ *   - envConfig from config/env.ts, Prisma lifecycle helpers from config/prisma.ts.
  * 
  * Outputs:
- *   - Running Node.js HTTP server.
+ *   - createApp(): Configured Express application ready for HTTP serving or integration tests.
+ *   - startServer(): Starts HTTP listener on API_HOST:API_PORT with graceful shutdown hooks.
  * 
  * Interacting Modules:
  *   - Mounts routes from modules/*.
- *   - Uses middleware/errorHandler.middleware.ts, rateLimit.middleware.ts.
+ *   - Uses middleware/errorHandler.middleware.ts, auth.middleware.ts, utils/logger.util.ts.
  */
 
+import http from 'node:http';
+import express, { Express, Request, Response } from 'express';
+import helmet from 'helmet';
+import cors from 'cors';
+import { pinoHttp } from 'pino-http';
+import { envConfig } from './config/env.js';
+import { connectPrisma, registerPrismaShutdownHooks } from './config/prisma.js';
+import { logger } from './utils/logger.util.js';
+import { IAuthProvider } from './modules/auth/auth.interface.js';
+import { createAuthRouter } from './modules/auth/auth.routes.js';
+import { errorHandler, notFoundHandler } from './middleware/errorHandler.middleware.js';
+
+export interface CreateAppOptions {
+  authProvider?: IAuthProvider;
+  registerRoutes?: (app: Express) => void;
+}
+
+/**
+ * Step 39: Builds and configures the Express application with global middleware:
+ * - helmet() security headers
+ * - cors() configured from CORS_ORIGIN
+ * - express.json() & express.urlencoded()
+ * - pino-http structured HTTP request logging
+ * - GET /health public liveness probe
+ * - /api/v1/auth protected auth endpoints
+ * - notFoundHandler & centralized errorHandler
+ */
+export function createApp(options: CreateAppOptions = {}): Express {
+  const app = express();
+
+  // 1. Security headers via Helmet
+  app.use(helmet());
+
+  // 2. CORS configuration
+  const rawCorsOrigin = envConfig.CORS_ORIGIN;
+  const corsOrigin =
+    rawCorsOrigin === '*'
+      ? true
+      : rawCorsOrigin.split(',').map((origin) => origin.trim()).filter(Boolean);
+
+  app.use(
+    cors({
+      origin: corsOrigin,
+      credentials: true,
+    }),
+  );
+
+  // 3. Body parsers with safe payload size limits
+  app.use(express.json({ limit: '1mb' }));
+  app.use(express.urlencoded({ extended: true, limit: '1mb' }));
+
+  // 4. Structured HTTP request logging
+  app.use(
+    pinoHttp({
+      logger,
+      autoLogging: envConfig.NODE_ENV !== 'test',
+    }),
+  );
+
+  // 5. Public liveness health check
+  app.get('/health', (_req: Request, res: Response) => {
+    res.status(200).json({
+      status: 'ok',
+      service: 'stellar-invoice-api',
+      network: envConfig.STELLAR_NETWORK,
+      authMode: envConfig.AUTH_MODE,
+      timestamp: new Date().toISOString(),
+    });
+  });
+
+  // 6. API v1 module routes
+  app.use('/api/v1/auth', createAuthRouter(options.authProvider));
+
+  // Optional route injection hook (used for incremental modules and integration tests)
+  if (options.registerRoutes) {
+    options.registerRoutes(app);
+  }
+
+  // 7. Catch-all 404 and centralized error handler (must be mounted last)
+  app.use(notFoundHandler);
+  app.use(errorHandler);
+
+  return app;
+}
+
+/**
+ * Boots the HTTP server, connects Prisma, and registers graceful shutdown handlers.
+ */
+export async function startServer(): Promise<http.Server> {
+  await connectPrisma();
+  registerPrismaShutdownHooks();
+
+  const app = createApp();
+  const port = envConfig.API_PORT;
+  const host = envConfig.API_HOST;
+
+  return new Promise((resolve) => {
+    const server = app.listen(port, host, () => {
+      logger.info(
+        {
+          port,
+          host,
+          network: envConfig.STELLAR_NETWORK,
+          authMode: envConfig.AUTH_MODE,
+        },
+        'StellarInvoice API server listening',
+      );
+      resolve(server);
+    });
+  });
+}
+
+if (require.main === module && !process.env.VITEST) {
+  startServer().catch((err) => {
+    logger.fatal({ err }, 'Failed to start StellarInvoice API server');
+    process.exit(1);
+  });
+}

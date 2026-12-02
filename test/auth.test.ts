@@ -3,7 +3,9 @@
  * @summary Unit and integration tests for merchant tenant isolation and auth drivers.
  */
 
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import type { Request, Response, NextFunction } from 'express';
 import {
   ApiKeyAuthProvider,
@@ -21,6 +23,7 @@ import {
   createAuthMiddleware,
   authMiddleware,
 } from '../src/middleware/auth.middleware.js';
+import { createApp } from '../src/server.js';
 
 describe('Step 31: Pluggable IAuthProvider Interface & AuthContext', () => {
   it('should verify ApiKeyAuthProvider implements IAuthProvider contract', () => {
@@ -430,6 +433,174 @@ describe('Step 36: Context Attachment to req.user & Identity Forwarding', () => 
 
     expect(next).toHaveBeenCalledTimes(1);
     expect(req.user).toEqual(jwtContext);
+  });
+});
+
+describe('Step 39 & 40: Global Express Middleware & Protected Endpoint HTTP Integration', () => {
+  const mockPrisma = {
+    merchant: {
+      findUnique: vi.fn().mockResolvedValue(null),
+    },
+  } as unknown as typeof prisma;
+
+  let server: http.Server;
+  let baseUrl: string;
+
+  let supabaseServer: http.Server;
+  let supabaseBaseUrl: string;
+  const jwtSecret = 'integration-test-jwt-secret-min-32-chars';
+
+  beforeAll(async () => {
+    // 1. Start default API-key mode Express server
+    const apiApp = createApp({
+      authProvider: new ApiKeyAuthProvider(mockPrisma),
+      registerRoutes: (app) => {
+        app.get('/api/v1/test-error', () => {
+          throw new Error('Simulated unhandled crash');
+        });
+      },
+    });
+
+    await new Promise<void>((resolve) => {
+      server = apiApp.listen(0, '127.0.0.1', () => {
+        const addr = server.address() as AddressInfo;
+        baseUrl = `http://127.0.0.1:${addr.port}`;
+        resolve();
+      });
+    });
+
+    // 2. Start Supabase JWT mode Express server
+    const supaApp = createApp({
+      authProvider: new SupabaseAuthProvider({ jwtSecret }, mockPrisma),
+    });
+
+    await new Promise<void>((resolve) => {
+      supabaseServer = supaApp.listen(0, '127.0.0.1', () => {
+        const addr = supabaseServer.address() as AddressInfo;
+        supabaseBaseUrl = `http://127.0.0.1:${addr.port}`;
+        resolve();
+      });
+    });
+  });
+
+  afterAll(async () => {
+    await Promise.all([
+      new Promise<void>((resolve) => server.close(() => resolve())),
+      new Promise<void>((resolve) => supabaseServer.close(() => resolve())),
+    ]);
+  });
+
+  it('should mount helmet security headers, CORS headers, and expose GET /health (Step 39)', async () => {
+    const res = await fetch(`${baseUrl}/health`, {
+      headers: { Origin: envConfig.CORS_ORIGIN },
+    });
+
+    expect(res.status).toBe(200);
+    // Helmet headers
+    expect(res.headers.get('x-content-type-options')).toBe('nosniff');
+    // CORS header
+    expect(res.headers.get('access-control-allow-origin')).toBe(envConfig.CORS_ORIGIN);
+
+    const data = (await res.json()) as Record<string, unknown>;
+    expect(data).toMatchObject({
+      status: 'ok',
+      service: 'stellar-invoice-api',
+      network: envConfig.STELLAR_NETWORK,
+      authMode: envConfig.AUTH_MODE,
+    });
+  });
+
+  it('should route unknown endpoints through notFoundHandler and errorHandler with 404/500 JSON (Step 39)', async () => {
+    const notFoundRes = await fetch(`${baseUrl}/api/v1/does-not-exist`);
+    expect(notFoundRes.status).toBe(404);
+    const notFoundJson = (await notFoundRes.json()) as Record<string, unknown>;
+    expect(notFoundJson).toMatchObject({
+      status: 404,
+      error: 'Not Found',
+    });
+
+    const errRes = await fetch(`${baseUrl}/api/v1/test-error`);
+    expect(errRes.status).toBe(500);
+    const errJson = (await errRes.json()) as Record<string, unknown>;
+    expect(errJson).toMatchObject({
+      status: 500,
+      error: 'Internal Server Error',
+    });
+  });
+
+  it('should reject protected GET /api/v1/auth/me with 401 when auth headers are missing (Step 40)', async () => {
+    const res = await fetch(`${baseUrl}/api/v1/auth/me`);
+    expect(res.status).toBe(401);
+
+    const data = (await res.json()) as Record<string, unknown>;
+    expect(data).toMatchObject({
+      error: 'Unauthorized',
+      message: expect.stringContaining('Missing authentication credentials'),
+    });
+  });
+
+  it('should reject protected GET /api/v1/auth/me with 401 when X-API-Key or Bearer token is invalid (Step 40)', async () => {
+    const badKeyRes = await fetch(`${baseUrl}/api/v1/auth/me`, {
+      headers: { 'X-API-Key': 'wrong-api-key' },
+    });
+    expect(badKeyRes.status).toBe(401);
+
+    const badBearerRes = await fetch(`${baseUrl}/api/v1/auth/me`, {
+      headers: { Authorization: 'Bearer invalid-token' },
+    });
+    expect(badBearerRes.status).toBe(401);
+  });
+
+  it('should allow protected GET /api/v1/auth/me with valid DEV_API_KEY and return req.user (Step 40)', async () => {
+    const res = await fetch(`${baseUrl}/api/v1/auth/me`, {
+      headers: { 'X-API-Key': envConfig.DEV_API_KEY },
+    });
+
+    expect(res.status).toBe(200);
+    const data = (await res.json()) as { status: string; user: AuthContext };
+    expect(data.status).toBe('ok');
+    expect(data.user).toMatchObject({
+      authUserId: DEV_AUTH_USER_ID,
+      email: DEV_MERCHANT_EMAIL,
+      merchantId: DEV_AUTH_USER_ID,
+      role: 'merchant',
+    });
+
+    // Also ensure default authMiddleware export exists
+    expect(typeof authMiddleware).toBe('function');
+  });
+
+  it('should enforce Supabase JWT auth on GET /api/v1/auth/me (reject invalid/expired with 401, accept valid JWT)', async () => {
+    // Missing token -> 401
+    const noTokenRes = await fetch(`${supabaseBaseUrl}/api/v1/auth/me`);
+    expect(noTokenRes.status).toBe(401);
+
+    // Tampered token -> 401
+    const tamperedJwt = createTestJwt(
+      { sub: 'attacker', exp: Math.floor(Date.now() / 1000) + 3600 },
+      'wrong-secret-key-000000000000000',
+    );
+    const badJwtRes = await fetch(`${supabaseBaseUrl}/api/v1/auth/me`, {
+      headers: { Authorization: `Bearer ${tamperedJwt}` },
+    });
+    expect(badJwtRes.status).toBe(401);
+
+    // Valid JWT -> 200
+    const validJwt = createTestJwt(
+      {
+        sub: 'supa-integration-user',
+        email: 'merchant@stellar.test',
+        exp: Math.floor(Date.now() / 1000) + 3600,
+      },
+      jwtSecret,
+    );
+    const okRes = await fetch(`${supabaseBaseUrl}/api/v1/auth/me`, {
+      headers: { Authorization: `Bearer ${validJwt}` },
+    });
+    expect(okRes.status).toBe(200);
+    const okJson = (await okRes.json()) as { status: string; user: AuthContext };
+    expect(okJson.user.authUserId).toBe('supa-integration-user');
+    expect(okJson.user.email).toBe('merchant@stellar.test');
   });
 });
 

@@ -52,8 +52,8 @@ For the complete granular breakdown, see [100_step_implementation_plan.md](file:
 - [x] **Step 36**: Attach authenticated `merchantId` and `authUserId` to Express `req.user`.
 - [x] **Step 37**: Implement Zod validation middleware `validateBody(schema)` in `src/middleware/validate.middleware.ts`.
 - [x] **Step 38**: Implement centralized error handling middleware in `src/middleware/errorHandler.middleware.ts`.
-- [ ] **Step 39**: Mount global middleware (helmet, cors, pino-http, errorHandler) in `src/server.ts`.
-- [ ] **Step 40**: Write integration tests in `test/auth.test.ts` verifying protected endpoints reject missing/invalid tokens with 401.
+- [x] **Step 39**: Mount global middleware (helmet, cors, pino-http, errorHandler) in `src/server.ts`.
+- [x] **Step 40**: Write integration tests in `test/auth.test.ts` verifying protected endpoints reject missing/invalid tokens with 401.
 
 ### Stage 5: Merchants & Customers Modules (Steps 41–50)
 - [ ] **Step 41**: Define `MerchantProfileSchema` and `UpdateWalletSchema` in `src/schemas/index.ts`.
