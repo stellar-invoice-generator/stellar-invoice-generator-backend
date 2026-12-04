@@ -56,8 +56,8 @@ For the complete granular breakdown, see [100_step_implementation_plan.md](file:
 - [x] **Step 40**: Write integration tests in `test/auth.test.ts` verifying protected endpoints reject missing/invalid tokens with 401.
 
 ### Stage 5: Merchants & Customers Modules (Steps 41–50)
-- [ ] **Step 41**: Define `MerchantProfileSchema` and `UpdateWalletSchema` in `src/schemas/index.ts`.
-- [ ] **Step 42**: Implement `getProfile(merchantId)` in `src/modules/merchants/merchants.service.ts`.
+- [x] **Step 41**: Define `MerchantProfileSchema` and `UpdateWalletSchema` in `src/schemas/index.ts`.
+- [x] **Step 42**: Implement `getProfile(merchantId)` in `src/modules/merchants/merchants.service.ts`.
 - [ ] **Step 43**: Implement `updateWalletAddress(merchantId, newAddress)` in `src/modules/merchants/merchants.service.ts`.
 - [ ] **Step 44**: Implement `merchants.controller.ts` handling `GET /api/v1/merchants/profile` and `PUT /api/v1/merchants/wallet`.
 - [ ] **Step 45**: Wire up `src/modules/merchants/merchants.routes.ts` with auth middleware.

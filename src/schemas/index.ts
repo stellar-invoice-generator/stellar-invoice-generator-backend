@@ -40,11 +40,20 @@ export const CreateInvoiceSchema = z.object({
 });
 
 export const MerchantProfileSchema = z.object({
-  name: z.string().min(1).max(100),
-  email: z.string().email(),
-  businessName: z.string().min(1).max(150),
+  name: z.string().trim().min(1, 'Name is required').max(100),
+  email: z.string().trim().email('Invalid email address'),
+  businessName: z.string().trim().min(1, 'Business name is required').max(150),
   walletAddress: StellarAddressSchema,
 });
+
+export const UpdateMerchantProfileSchema = MerchantProfileSchema.partial();
+
+export const UpdateWalletSchema = z.object({
+  walletAddress: StellarAddressSchema,
+});
+
+export type MerchantProfileInput = z.infer<typeof MerchantProfileSchema>;
+export type UpdateWalletInput = z.infer<typeof UpdateWalletSchema>;
 
 export const CreateCustomerSchema = z.object({
   name: z.string().min(1, 'Customer name is required').max(100),
