@@ -56,12 +56,21 @@ export type MerchantProfileInput = z.infer<typeof MerchantProfileSchema>;
 export type UpdateWalletInput = z.infer<typeof UpdateWalletSchema>;
 
 export const CreateCustomerSchema = z.object({
-  name: z.string().min(1, 'Customer name is required').max(100),
-  email: z.string().email('Invalid customer email address'),
-  phone: z.string().max(30).optional(),
+  name: z.string().trim().min(1, 'Customer name is required').max(100),
+  email: z.string().trim().toLowerCase().email('Invalid customer email address'),
+  phone: z.string().trim().max(30).optional(),
 });
 
 export const UpdateCustomerSchema = CreateCustomerSchema.partial();
+
+export const PaginationQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+});
+
+export type CreateCustomerInput = z.infer<typeof CreateCustomerSchema>;
+export type UpdateCustomerInput = z.infer<typeof UpdateCustomerSchema>;
+export type PaginationQueryInput = z.infer<typeof PaginationQuerySchema>;
 
 export const PaymentRecordSchema = z.object({
   txHash: z.string().regex(/^[0-9a-fA-F]{64}$/, 'Stellar transaction hash must be 64 hexadecimal characters'),

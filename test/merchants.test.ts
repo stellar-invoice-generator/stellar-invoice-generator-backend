@@ -3,7 +3,9 @@
  * @summary Unit and validation tests for Merchant schemas and service operations.
  */
 
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import type { NextFunction, Request, Response } from 'express';
 import { Keypair } from '@stellar/stellar-sdk';
 import {
@@ -16,6 +18,8 @@ import {
   updateWalletAddress,
 } from '../src/modules/merchants/merchants.service.js';
 import { createMerchantsController } from '../src/modules/merchants/merchants.controller.js';
+import { IAuthProvider } from '../src/modules/auth/auth.interface.js';
+import { createApp } from '../src/server.js';
 import {
   BadRequestError,
   NotFoundError,
@@ -319,5 +323,129 @@ describe('Step 44: Merchants Controller (getMerchantProfile & updateMerchantWall
 
     expect(next).toHaveBeenCalledTimes(1);
     expect((next as ReturnType<typeof vi.fn>).mock.calls[0][0]).toBeInstanceOf(NotFoundError);
+  });
+});
+
+describe('Step 45: Merchants Routes HTTP Integration (/api/v1/merchants)', () => {
+  const merchantId = '11111111-1111-4111-8111-111111111111';
+  const validApiKey = 'valid-merchant-route-key';
+  const initialWallet = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
+
+  const mockMerchant = {
+    id: merchantId,
+    authUserId: 'auth-alice-01',
+    name: 'Alice Vance',
+    email: 'alice@stellarshop.io',
+    businessName: 'Stellar Shop LLC',
+    walletAddress: initialWallet,
+    createdAt: new Date('2026-11-01T10:00:00Z'),
+    updatedAt: new Date('2026-11-01T10:00:00Z'),
+  };
+
+  let server: http.Server;
+  let baseUrl: string;
+  const mockGetProfile = vi.fn().mockResolvedValue(mockMerchant);
+  const mockUpdateWallet = vi.fn().mockImplementation(async (_id: string, addr: string) => ({
+    ...mockMerchant,
+    walletAddress: addr,
+  }));
+
+  beforeAll(async () => {
+    const authProvider: IAuthProvider = {
+      mode: 'api_key',
+      authenticate: vi.fn(async ({ apiKey }) =>
+        apiKey === validApiKey
+          ? { authUserId: 'auth-alice-01', email: 'alice@stellarshop.io', merchantId, role: 'merchant' }
+          : null,
+      ),
+      verifyApiKey: vi.fn().mockResolvedValue(null),
+      verifyToken: vi.fn().mockResolvedValue(null),
+    };
+
+    const app = createApp({
+      authProvider,
+      merchantsService: {
+        getProfile: mockGetProfile,
+        updateWalletAddress: mockUpdateWallet,
+      },
+    });
+
+    await new Promise<void>((resolve) => {
+      server = app.listen(0, '127.0.0.1', () => {
+        const addr = server.address() as AddressInfo;
+        baseUrl = `http://127.0.0.1:${addr.port}`;
+        resolve();
+      });
+    });
+  });
+
+  afterAll(async () => {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  it('should reject unauthenticated requests to /api/v1/merchants/* with 401', async () => {
+    const profileRes = await fetch(`${baseUrl}/api/v1/merchants/profile`);
+    expect(profileRes.status).toBe(401);
+
+    const walletRes = await fetch(`${baseUrl}/api/v1/merchants/wallet`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ walletAddress: initialWallet }),
+    });
+    expect(walletRes.status).toBe(401);
+  });
+
+  it('should return 200 and MerchantDTO on GET /api/v1/merchants/profile when authenticated', async () => {
+    const res = await fetch(`${baseUrl}/api/v1/merchants/profile`, {
+      headers: { 'X-API-Key': validApiKey },
+    });
+
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as { status: string; data: { id: string; walletAddress: string } };
+    expect(json.status).toBe('ok');
+    expect(json.data.id).toBe(merchantId);
+    expect(json.data.walletAddress).toBe(initialWallet);
+  });
+
+  it('should reject invalid walletAddress or secret seed (S...) via Zod validateBody with 400', async () => {
+    const secret = Keypair.random().secret();
+
+    const res = await fetch(`${baseUrl}/api/v1/merchants/wallet`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-API-Key': validApiKey,
+      },
+      body: JSON.stringify({ walletAddress: secret }),
+    });
+
+    expect(res.status).toBe(400);
+    const json = (await res.json()) as {
+      status: number;
+      error: string;
+      details: Array<{ field: string }>;
+    };
+    expect(json.status).toBe(400);
+    expect(json.error).toBe('Bad Request');
+    expect(json.details[0]?.field).toBe('walletAddress');
+  });
+
+  it('should update wallet on PUT /api/v1/merchants/wallet with valid Stellar public key', async () => {
+    const newWallet = Keypair.random().publicKey();
+
+    const res = await fetch(`${baseUrl}/api/v1/merchants/wallet`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-API-Key': validApiKey,
+      },
+      body: JSON.stringify({ walletAddress: newWallet }),
+    });
+
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as { status: string; data: { walletAddress: string } };
+    expect(json.status).toBe('ok');
+    expect(json.data.walletAddress).toBe(newWallet);
+    expect(mockUpdateWallet).toHaveBeenCalledWith(merchantId, newWallet);
   });
 });

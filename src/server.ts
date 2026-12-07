@@ -29,10 +29,13 @@ import { connectPrisma, registerPrismaShutdownHooks } from './config/prisma.js';
 import { logger } from './utils/logger.util.js';
 import { IAuthProvider } from './modules/auth/auth.interface.js';
 import { createAuthRouter } from './modules/auth/auth.routes.js';
+import { MerchantsServiceDeps } from './modules/merchants/merchants.controller.js';
+import { createMerchantsRouter } from './modules/merchants/merchants.routes.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.middleware.js';
 
 export interface CreateAppOptions {
   authProvider?: IAuthProvider;
+  merchantsService?: MerchantsServiceDeps;
   registerRoutes?: (app: Express) => void;
 }
 
@@ -91,6 +94,13 @@ export function createApp(options: CreateAppOptions = {}): Express {
 
   // 6. API v1 module routes
   app.use('/api/v1/auth', createAuthRouter(options.authProvider));
+  app.use(
+    '/api/v1/merchants',
+    createMerchantsRouter({
+      authProvider: options.authProvider,
+      merchantsService: options.merchantsService,
+    }),
+  );
 
   // Optional route injection hook (used for incremental modules and integration tests)
   if (options.registerRoutes) {
