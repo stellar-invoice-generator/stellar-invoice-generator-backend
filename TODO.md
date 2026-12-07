@@ -62,8 +62,8 @@ For the complete granular breakdown, see [100_step_implementation_plan.md](file:
 - [x] **Step 44**: Implement `merchants.controller.ts` handling `GET /api/v1/merchants/profile` and `PUT /api/v1/merchants/wallet`.
 - [x] **Step 45**: Wire up `src/modules/merchants/merchants.routes.ts` with auth middleware.
 - [x] **Step 46**: Define `CreateCustomerSchema` in `src/schemas/index.ts`.
-- [ ] **Step 47**: Implement `createCustomer(merchantId, data)` in `src/modules/customers/customers.service.ts`.
-- [ ] **Step 48**: Implement `listCustomers(merchantId)` with pagination in `src/modules/customers/customers.service.ts`.
+- [x] **Step 47**: Implement `createCustomer(merchantId, data)` in `src/modules/customers/customers.service.ts`.
+- [x] **Step 48**: Implement `listCustomers(merchantId)` with pagination in `src/modules/customers/customers.service.ts`.
 - [ ] **Step 49**: Implement `customers.controller.ts` and `customers.routes.ts`.
 - [ ] **Step 50**: Write integration tests verifying Merchant A cannot view or edit Merchant B's customer records.
 
