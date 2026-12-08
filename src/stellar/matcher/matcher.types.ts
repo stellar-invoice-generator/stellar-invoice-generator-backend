@@ -1,18 +1,20 @@
 /**
  * @file src/stellar/matcher/matcher.types.ts
- * @summary Types and evaluation context for the payment matching engine.
+ * @summary Types and evaluation context for the pure payment matching engine.
  * 
  * Purpose:
- *   Defines the input contract and output structure for pure payment evaluation.
+ *   [Step 63] Defines the immutable input contract and deterministic output structure
+ *   for pure payment evaluation against candidate invoices.
  * 
  * Inputs:
- *   - Invoice candidate and incoming payment details.
+ *   - Invoice candidate and incoming normalized payment details.
  * 
  * Outputs:
- *   - Evaluation match result, effective amount credited, and status transition outcome.
+ *   - MatcherEvaluationResult describing match outcome, new invoice status, totals,
+ *     manual review flags, and audit notes.
  * 
  * Interacting Modules:
- *   - Consumed by matcher.service.ts and test/matcher.test.ts.
+ *   - Consumed by matcher.service.ts, listener.service.ts, and test/matcher.test.ts.
  */
 
 import { InvoiceStatus, PaymentMatchResult } from '../../types/index.js';
@@ -20,8 +22,8 @@ import { InvoiceStatus, PaymentMatchResult } from '../../types/index.js';
 export interface MatcherInvoiceCandidate {
   id: string;
   reference: string;
-  amount: string; // Decimal string
-  amountPaid: string; // Decimal string
+  amount: string; // 7-decimal string
+  amountPaid: string; // 7-decimal string
   assetCode: string;
   assetIssuer?: string | null;
   status: InvoiceStatus;
@@ -32,7 +34,7 @@ export interface MatcherPaymentInput {
   txHash: string;
   operationIndex: number;
   senderAddress: string;
-  amount: string; // Decimal string
+  amount: string; // 7-decimal string
   assetCode: string;
   assetIssuer?: string | null;
   memoReceived?: string | null;
@@ -44,6 +46,9 @@ export interface MatcherEvaluationResult {
   invoiceId?: string;
   newInvoiceStatus?: InvoiceStatus;
   newTotalPaid?: string;
+  remainingBalance?: string;
+  paidDate?: Date | null;
   isTerminalMatch: boolean;
+  requiresManualReview: boolean;
   notes: string;
 }

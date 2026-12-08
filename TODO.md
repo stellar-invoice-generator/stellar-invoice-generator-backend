@@ -82,7 +82,7 @@ For the complete granular breakdown, see [100_step_implementation_plan.md](file:
 - [x] **Step 62**: Write tests in `test/invoices.test.ts` testing invoice creation, reference generation, and cancellation transitions.
 
 ### Stage 7: Pure Payment Matcher & Unit Tests (Steps 63–75)
-- [ ] **Step 63**: Define pure evaluation input and output interfaces in `src/stellar/matcher/matcher.types.ts`.
+- [x] **Step 63**: Define pure evaluation input and output interfaces in `src/stellar/matcher/matcher.types.ts`.
 - [ ] **Step 64**: Implement Rule 1 in `src/stellar/matcher/matcher.service.ts`: Return `NO_MEMO` if memo is missing or empty.
 - [ ] **Step 65**: Implement Rule 2: Return `UNKNOWN` if memo does not match any known invoice reference.
 - [ ] **Step 66**: Implement Rule 3: Return `WRONG_ASSET` if `payment.assetCode !== invoice.assetCode`.
