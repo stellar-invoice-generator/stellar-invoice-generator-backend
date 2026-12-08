@@ -127,7 +127,30 @@ describe('Step 67: Rule 4 — Non-Native Asset Issuer Validation (Anti-Spoofing)
   });
 });
 
-describe('Step 68: Rule 5 — Exact Decimal Remaining Balance Calculation', () => {
+describe('Step 75: Spoofed Token Issuer Rejection', () => {
+  it.each([
+    ['unrelated issuer', 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN'],
+    ['issuer with altered case', 'gbbd47if6lwk7p7mdevscwr7dpuwv3ny3dtqevfl4nat4aqh3zllfla5'],
+  ])('rejects a non-matching USDC issuer (%s)', (_description, receivedIssuer) => {
+    const usdcInvoice: MatcherInvoiceCandidate = {
+      ...baseInvoice,
+      assetCode: 'USDC',
+      assetIssuer: 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5',
+    };
+    const result = evaluatePayment(usdcInvoice, {
+      ...basePayment,
+      assetCode: 'USDC',
+      assetIssuer: receivedIssuer,
+    });
+
+    expect(result.matchResult).toBe('WRONG_ASSET');
+    expect(result.invoiceId).toBe(usdcInvoice.id);
+    expect(result.newInvoiceStatus).toBeUndefined();
+    expect(result.requiresManualReview).toBe(true);
+  });
+});
+
+describe('Step 68: Rule 5 — Exact Decimal Remaining Balance Calculation', () =>
   it('should compute remaining balance and cumulative newTotalPaid with zero float drift', () => {
     const partialInvoice: MatcherInvoiceCandidate = {
       ...baseInvoice,

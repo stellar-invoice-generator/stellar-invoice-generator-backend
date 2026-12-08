@@ -94,7 +94,7 @@ For the complete granular breakdown, see [100_step_implementation_plan.md](file:
 - [x] **Step 72**: Implement Rule 9: Handle payments on `EXPIRED` invoices (flag for review, mark `PAID`).
 - [x] **Step 73**: Implement Rule 10: Handle payments on `CANCELLED` invoices (flag for manual merchant review/refund).
 - [x] **Step 74**: Write unit tests in `test/matcher.test.ts` for valid payments, underpayments, overpayments, and wrong assets.
-- [ ] **Step 75**: Write unit tests in `test/matcher.test.ts` specifically verifying spoofed token issuer rejection.
+- [x] **Step 75**: Write unit tests in `test/matcher.test.ts` specifically verifying spoofed token issuer rejection.
 
 ### Stage 8: ChainReader Interface & Horizon SSE Driver (Steps 76–83)
 - [ ] **Step 76**: Define `NormalizedChainPayment` and `IChainReader` interface in `src/stellar/chainReader/chainReader.interface.ts`.
