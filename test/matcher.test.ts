@@ -157,6 +157,23 @@ describe('Step 69: Rule 6 — Exact Remaining Balance Match (MATCHED -> PAID)', 
     expect(result.isTerminalMatch).toBe(true);
     expect(result.requiresManualReview).toBe(false);
   });
+
+  it('should match the remaining balance after an earlier partial payment', () => {
+    const partiallyPaidInvoice: MatcherInvoiceCandidate = {
+      ...baseInvoice,
+      amountPaid: '35.0000000',
+      status: 'PARTIALLY_PAID',
+    };
+    const result = evaluatePayment(partiallyPaidInvoice, {
+      ...basePayment,
+      amount: '65.0000000',
+    });
+
+    expect(result.matchResult).toBe('MATCHED');
+    expect(result.newInvoiceStatus).toBe('PAID');
+    expect(result.newTotalPaid).toBe('100.0000000');
+    expect(result.remainingBalance).toBe('0.0000000');
+  });
 });
 
 describe('Step 70: Rule 7 — Partial Payment (UNDERPAID -> PARTIALLY_PAID)', () => {
@@ -216,5 +233,19 @@ describe('Step 72: Rule 9 — Late Payment on EXPIRED Invoice', () => {
 });
 
 describe('Stage 7: Remaining Pending Rules', () => {
-  it.todo('cancelled invoice payment: flags payment on CANCELLED invoice for manual review/refund (Step 73)');
+  it('flags a payment for a CANCELLED invoice for review without changing its paid total', () => {
+    const cancelledInvoice: MatcherInvoiceCandidate = {
+      ...baseInvoice,
+      status: 'CANCELLED',
+    };
+    const result = evaluatePayment(cancelledInvoice, basePayment);
+
+    expect(result.matchResult).toBe('MATCHED');
+    expect(result.invoiceId).toBe(cancelledInvoice.id);
+    expect(result.newInvoiceStatus).toBe('CANCELLED');
+    expect(result.newTotalPaid).toBeUndefined();
+    expect(result.isTerminalMatch).toBe(true);
+    expect(result.requiresManualReview).toBe(true);
+    expect(result.notes).toContain('refund');
+  });
 });
