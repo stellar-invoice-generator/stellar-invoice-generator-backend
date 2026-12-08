@@ -43,10 +43,21 @@ export function evaluatePayment(
     };
   }
 
+  // Rule 2 (Step 65): No matching invoice or memo mismatch yields UNKNOWN
+  if (!invoice || normalizedMemo.toUpperCase() !== invoice.reference.trim().toUpperCase()) {
+    return {
+      matchResult: 'UNKNOWN',
+      isTerminalMatch: false,
+      requiresManualReview: true,
+      notes: `Memo "${normalizedMemo}" does not match any known invoice reference.`,
+    };
+  }
+
   return {
-    matchResult: 'UNKNOWN',
-    isTerminalMatch: false,
-    requiresManualReview: true,
-    notes: `Memo "${normalizedMemo}" could not be matched to a known invoice.`,
+    matchResult: 'MATCHED',
+    invoiceId: invoice.id,
+    isTerminalMatch: true,
+    requiresManualReview: false,
+    notes: `Payment matched invoice ${invoice.reference}.`,
   };
 }

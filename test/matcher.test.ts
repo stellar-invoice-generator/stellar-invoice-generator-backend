@@ -48,12 +48,33 @@ describe('Step 64: Rule 1 — Missing or Empty Memo (NO_MEMO)', () => {
   });
 });
 
+describe('Step 65: Rule 2 — Unrecognized or Mismatched Memo (UNKNOWN)', () => {
+  it('should return UNKNOWN when invoice candidate is null', () => {
+    const result = evaluatePayment(null, basePayment);
+
+    expect(result.matchResult).toBe('UNKNOWN');
+    expect(result.invoiceId).toBeUndefined();
+    expect(result.isTerminalMatch).toBe(false);
+    expect(result.requiresManualReview).toBe(true);
+  });
+
+  it('should return UNKNOWN when memo does not match invoice reference', () => {
+    const result = evaluatePayment(baseInvoice, {
+      ...basePayment,
+      memoReceived: 'INV-OTHER99',
+    });
+
+    expect(result.matchResult).toBe('UNKNOWN');
+    expect(result.invoiceId).toBeUndefined();
+    expect(result.isTerminalMatch).toBe(false);
+  });
+});
+
 describe('Stage 7: Remaining Pending Rules', () => {
   it.todo('exact payment match: correct memo, asset code, issuer, and exact amount');
   it.todo('underpayment: valid memo and asset, but amount is less than remaining balance');
   it.todo('overpayment: valid memo and asset, amount exceeds invoice total');
   it.todo('wrong asset code: memo matches, but paid with XLM instead of USDC');
   it.todo('spoofed asset issuer: memo matches, asset code is USDC, but issuer is fake');
-  it.todo('unrecognized memo: memo does not correspond to any invoice reference');
   it.todo('expired invoice payment: memo matches an invoice in EXPIRED status');
 });
