@@ -90,7 +90,7 @@ For the complete granular breakdown, see [100_step_implementation_plan.md](file:
 - [x] **Step 68**: Implement Rule 5: Calculate remaining balance `remaining = invoice.amount - invoice.amountPaid`.
 - [x] **Step 69**: Implement Rule 6: If `payment.amount == remaining`, return `MATCHED` with `newStatus: PAID`.
 - [x] **Step 70**: Implement Rule 7: If `payment.amount < remaining`, return `UNDERPAID` with `newStatus: PARTIALLY_PAID`.
-- [ ] **Step 71**: Implement Rule 8: If `payment.amount > remaining`, return `OVERPAID` with `newStatus: OVERPAID`.
+- [x] **Step 71**: Implement Rule 8: If `payment.amount > remaining`, return `OVERPAID` with `newStatus: OVERPAID`.
 - [ ] **Step 72**: Implement Rule 9: Handle payments on `EXPIRED` invoices (flag for review, mark `PAID`).
 - [ ] **Step 73**: Implement Rule 10: Handle payments on `CANCELLED` invoices (flag for manual merchant review/refund).
 - [ ] **Step 74**: Write unit tests in `test/matcher.test.ts` for valid payments, underpayments, overpayments, and wrong assets.

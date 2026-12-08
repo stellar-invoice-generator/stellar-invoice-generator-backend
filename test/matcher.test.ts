@@ -177,7 +177,25 @@ describe('Step 70: Rule 7 — Partial Payment (UNDERPAID -> PARTIALLY_PAID)', ()
   });
 });
 
+describe('Step 71: Rule 8 — Overpayment (OVERPAID -> OVERPAID)', () => {
+  it('should return OVERPAID and transition invoice to OVERPAID when payment exceeds remaining balance', () => {
+    const result = evaluatePayment(baseInvoice, {
+      ...basePayment,
+      amount: '125.0000000',
+    });
+
+    expect(result.matchResult).toBe('OVERPAID');
+    expect(result.invoiceId).toBe(baseInvoice.id);
+    expect(result.newInvoiceStatus).toBe('OVERPAID');
+    expect(result.newTotalPaid).toBe('125.0000000');
+    expect(result.remainingBalance).toBe('0.0000000');
+    expect(result.paidDate).toEqual(basePayment.timestamp);
+    expect(result.isTerminalMatch).toBe(true);
+    expect(result.requiresManualReview).toBe(true);
+    expect(result.notes).toContain('25.0000000 XLM');
+  });
+});
+
 describe('Stage 7: Remaining Pending Rules', () => {
-  it.todo('overpayment: valid memo and asset, amount exceeds invoice total');
   it.todo('expired invoice payment: memo matches an invoice in EXPIRED status');
 });

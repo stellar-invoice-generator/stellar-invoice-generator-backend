@@ -28,7 +28,6 @@ import {
   calculateRemainingBalance,
   formatStellarAmount,
   isEqualAmount,
-  isGreaterThan,
   isLessThan,
   toDecimal,
 } from '../../utils/amount.util.js';
@@ -147,15 +146,17 @@ export function evaluatePayment(
     };
   }
 
-  void isGreaterThan;
-
+  // Rule 8 (Step 71): Overpayment > remaining -> OVERPAID & OVERPAID
+  const excessAmount = formatStellarAmount(paymentDec.minus(remaining));
   return {
-    matchResult: 'MATCHED',
+    matchResult: 'OVERPAID',
     invoiceId: invoice.id,
+    newInvoiceStatus: 'OVERPAID',
     newTotalPaid: formattedNewTotalPaid,
-    remainingBalance: balances.formattedRemaining,
+    remainingBalance: '0.0000000',
+    paidDate: payment.timestamp,
     isTerminalMatch: true,
-    requiresManualReview: false,
-    notes: `Payment matched invoice ${invoice.reference}.`,
+    requiresManualReview: true,
+    notes: `Overpayment on ${invoice.reference}: exceeded remaining balance by ${excessAmount} ${invoiceAssetCode}.`,
   };
 }
