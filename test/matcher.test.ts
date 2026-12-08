@@ -3,15 +3,57 @@
  * @summary Unit test suite for the pure payment matcher engine.
  */
 
-import { describe, it } from 'vitest';
+import { describe, it, expect } from 'vitest';
+import { evaluatePayment } from '../src/stellar/matcher/matcher.service.js';
+import {
+  MatcherInvoiceCandidate,
+  MatcherPaymentInput,
+} from '../src/stellar/matcher/matcher.types.js';
 
-describe('Stage 7: Payment Matcher (Pending Implementation in Stage 7)', () => {
+const baseInvoice: MatcherInvoiceCandidate = {
+  id: 'inv-uuid-1',
+  reference: 'INV-8F3K2A',
+  amount: '100.0000000',
+  amountPaid: '0.0000000',
+  assetCode: 'XLM',
+  assetIssuer: null,
+  status: 'PENDING',
+  dueDate: new Date('2027-01-01T00:00:00Z'),
+};
+
+const basePayment: MatcherPaymentInput = {
+  txHash: 'a'.repeat(64),
+  operationIndex: 0,
+  senderAddress: 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5',
+  amount: '100.0000000',
+  assetCode: 'XLM',
+  assetIssuer: null,
+  memoReceived: 'INV-8F3K2A',
+  timestamp: new Date('2026-12-08T12:00:00Z'),
+};
+
+describe('Step 64: Rule 1 — Missing or Empty Memo (NO_MEMO)', () => {
+  it('should return NO_MEMO when memoReceived is null, undefined, empty, or whitespace', () => {
+    for (const memo of [null, undefined, '', '   ']) {
+      const result = evaluatePayment(baseInvoice, {
+        ...basePayment,
+        memoReceived: memo,
+      });
+
+      expect(result.matchResult).toBe('NO_MEMO');
+      expect(result.invoiceId).toBeUndefined();
+      expect(result.isTerminalMatch).toBe(false);
+      expect(result.requiresManualReview).toBe(true);
+    }
+  });
+});
+
+describe('Stage 7: Remaining Pending Rules', () => {
   it.todo('exact payment match: correct memo, asset code, issuer, and exact amount');
   it.todo('underpayment: valid memo and asset, but amount is less than remaining balance');
   it.todo('overpayment: valid memo and asset, amount exceeds invoice total');
   it.todo('wrong asset code: memo matches, but paid with XLM instead of USDC');
   it.todo('spoofed asset issuer: memo matches, asset code is USDC, but issuer is fake');
-  it.todo('missing memo: payment has null memo');
   it.todo('unrecognized memo: memo does not correspond to any invoice reference');
   it.todo('expired invoice payment: memo matches an invoice in EXPIRED status');
 });

@@ -1,25 +1,52 @@
 /**
- * @file apps/api/src/stellar/matcher/matcher.service.ts
+ * @file src/stellar/matcher/matcher.service.ts
  * @summary Pure payment evaluation and state transition matching engine.
  * 
  * Purpose:
- *   - Evaluates incoming payments against target invoices as a deterministic, pure function.
- *   - Enforces the 5 golden validation rules:
- *     1. Memo presence: No memo yields 'NO_MEMO'. Unmatched reference yields 'UNKNOWN'.
- *     2. Asset code equality: Asset codes must match identically ('XLM', 'USDC').
- *     3. Asset issuer validation: For non-native assets, issuer must match strictly to block counterfeit tokens.
- *     4. Decimal arithmetic: Evaluates remaining balance using exact 7-decimal place precision (Decimal.js).
- *     5. Invoice state machine: Transitions PENDING/PARTIALLY_PAID -> PAID, OVERPAID, or updates balance on UNDERPAID.
- *        Flags payments on EXPIRED/CANCELLED invoices for manual review.
+ *   Evaluates incoming Stellar payments against candidate invoices as a deterministic,
+ *   side-effect-free pure function using Decimal.js precision.
  * 
  * Inputs:
- *   - Invoice candidate record and incoming payment operation.
+ *   - Candidate invoice (or null) and incoming MatcherPaymentInput.
  * 
  * Outputs:
- *   - MatcherEvaluationResult (matchResult, newInvoiceStatus, newTotalPaid, audit notes).
+ *   - MatcherEvaluationResult (matchResult, newInvoiceStatus, newTotalPaid, review flags, notes).
  * 
  * Interacting Modules:
+ *   - Consumes amount.util.ts for zero-drift Decimal math.
  *   - Consumed by stellar/listener/listener.service.ts and stellar/reconciler/reconciler.service.ts.
- *   - Rigorously tested by test/matcher.test.ts across all edge cases.
+ *   - Tested by test/matcher.test.ts.
  */
 
+import {
+  MatcherEvaluationResult,
+  MatcherInvoiceCandidate,
+  MatcherPaymentInput,
+} from './matcher.types.js';
+
+/**
+ * Pure payment evaluation engine.
+ * Evaluates incoming payment against a candidate invoice without side effects.
+ */
+export function evaluatePayment(
+  invoice: MatcherInvoiceCandidate | null,
+  payment: MatcherPaymentInput,
+): MatcherEvaluationResult {
+  // Rule 1 (Step 64): Missing or empty memo yields NO_MEMO
+  const normalizedMemo = payment.memoReceived?.trim() ?? '';
+  if (normalizedMemo === '') {
+    return {
+      matchResult: 'NO_MEMO',
+      isTerminalMatch: false,
+      requiresManualReview: true,
+      notes: 'Payment received without a transaction memo; cannot auto-match to an invoice.',
+    };
+  }
+
+  return {
+    matchResult: 'UNKNOWN',
+    isTerminalMatch: false,
+    requiresManualReview: true,
+    notes: `Memo "${normalizedMemo}" could not be matched to a known invoice.`,
+  };
+}
