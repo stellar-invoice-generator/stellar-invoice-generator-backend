@@ -53,6 +53,19 @@ export function evaluatePayment(
     };
   }
 
+  // Rule 3 (Step 66): Asset code mismatch yields WRONG_ASSET
+  const paymentAssetCode = payment.assetCode.trim().toUpperCase();
+  const invoiceAssetCode = invoice.assetCode.trim().toUpperCase();
+  if (paymentAssetCode !== invoiceAssetCode) {
+    return {
+      matchResult: 'WRONG_ASSET',
+      invoiceId: invoice.id,
+      isTerminalMatch: false,
+      requiresManualReview: true,
+      notes: `Asset code mismatch: expected "${invoiceAssetCode}", received "${paymentAssetCode}".`,
+    };
+  }
+
   return {
     matchResult: 'MATCHED',
     invoiceId: invoice.id,

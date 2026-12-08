@@ -70,11 +70,32 @@ describe('Step 65: Rule 2 — Unrecognized or Mismatched Memo (UNKNOWN)', () => 
   });
 });
 
+describe('Step 66: Rule 3 — Asset Code Mismatch (WRONG_ASSET)', () => {
+  it('should return WRONG_ASSET when XLM is sent for a USDC invoice', () => {
+    const usdcInvoice: MatcherInvoiceCandidate = {
+      ...baseInvoice,
+      assetCode: 'USDC',
+      assetIssuer: 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5',
+    };
+
+    const result = evaluatePayment(usdcInvoice, {
+      ...basePayment,
+      assetCode: 'XLM',
+      assetIssuer: null,
+    });
+
+    expect(result.matchResult).toBe('WRONG_ASSET');
+    expect(result.invoiceId).toBe(usdcInvoice.id);
+    expect(result.isTerminalMatch).toBe(false);
+    expect(result.requiresManualReview).toBe(true);
+    expect(result.notes).toContain('expected "USDC", received "XLM"');
+  });
+});
+
 describe('Stage 7: Remaining Pending Rules', () => {
   it.todo('exact payment match: correct memo, asset code, issuer, and exact amount');
   it.todo('underpayment: valid memo and asset, but amount is less than remaining balance');
   it.todo('overpayment: valid memo and asset, amount exceeds invoice total');
-  it.todo('wrong asset code: memo matches, but paid with XLM instead of USDC');
   it.todo('spoofed asset issuer: memo matches, asset code is USDC, but issuer is fake');
   it.todo('expired invoice payment: memo matches an invoice in EXPIRED status');
 });

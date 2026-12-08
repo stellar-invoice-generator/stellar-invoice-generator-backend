@@ -85,7 +85,7 @@ For the complete granular breakdown, see [100_step_implementation_plan.md](file:
 - [x] **Step 63**: Define pure evaluation input and output interfaces in `src/stellar/matcher/matcher.types.ts`.
 - [x] **Step 64**: Implement Rule 1 in `src/stellar/matcher/matcher.service.ts`: Return `NO_MEMO` if memo is missing or empty.
 - [x] **Step 65**: Implement Rule 2: Return `UNKNOWN` if memo does not match any known invoice reference.
-- [ ] **Step 66**: Implement Rule 3: Return `WRONG_ASSET` if `payment.assetCode !== invoice.assetCode`.
+- [x] **Step 66**: Implement Rule 3: Return `WRONG_ASSET` if `payment.assetCode !== invoice.assetCode`.
 - [ ] **Step 67**: Implement Rule 4: Return `WRONG_ASSET` if non-native asset issuer does not match `invoice.assetIssuer`.
 - [ ] **Step 68**: Implement Rule 5: Calculate remaining balance `remaining = invoice.amount - invoice.amountPaid`.
 - [ ] **Step 69**: Implement Rule 6: If `payment.amount == remaining`, return `MATCHED` with `newStatus: PAID`.
