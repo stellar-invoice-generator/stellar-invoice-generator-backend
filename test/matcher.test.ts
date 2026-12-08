@@ -92,10 +92,41 @@ describe('Step 66: Rule 3 — Asset Code Mismatch (WRONG_ASSET)', () => {
   });
 });
 
+describe('Step 67: Rule 4 — Non-Native Asset Issuer Validation (Anti-Spoofing)', () => {
+  it('should return WRONG_ASSET when assetCode is USDC but issuer is spoofed or missing', () => {
+    const officialIssuer = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
+    const spoofedIssuer = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN';
+
+    const usdcInvoice: MatcherInvoiceCandidate = {
+      ...baseInvoice,
+      assetCode: 'USDC',
+      assetIssuer: officialIssuer,
+    };
+
+    const spoofedResult = evaluatePayment(usdcInvoice, {
+      ...basePayment,
+      assetCode: 'USDC',
+      assetIssuer: spoofedIssuer,
+    });
+
+    expect(spoofedResult.matchResult).toBe('WRONG_ASSET');
+    expect(spoofedResult.invoiceId).toBe(usdcInvoice.id);
+    expect(spoofedResult.isTerminalMatch).toBe(false);
+    expect(spoofedResult.requiresManualReview).toBe(true);
+    expect(spoofedResult.notes).toContain('Asset issuer mismatch');
+
+    const missingIssuerResult = evaluatePayment(usdcInvoice, {
+      ...basePayment,
+      assetCode: 'USDC',
+      assetIssuer: null,
+    });
+    expect(missingIssuerResult.matchResult).toBe('WRONG_ASSET');
+  });
+});
+
 describe('Stage 7: Remaining Pending Rules', () => {
   it.todo('exact payment match: correct memo, asset code, issuer, and exact amount');
   it.todo('underpayment: valid memo and asset, but amount is less than remaining balance');
   it.todo('overpayment: valid memo and asset, amount exceeds invoice total');
-  it.todo('spoofed asset issuer: memo matches, asset code is USDC, but issuer is fake');
   it.todo('expired invoice payment: memo matches an invoice in EXPIRED status');
 });

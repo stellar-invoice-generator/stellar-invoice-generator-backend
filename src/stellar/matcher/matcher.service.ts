@@ -66,6 +66,22 @@ export function evaluatePayment(
     };
   }
 
+  // Rule 4 (Step 67): Non-native asset issuer must match strictly to reject spoofed tokens
+  const isNativeAsset = invoiceAssetCode === 'XLM' || invoiceAssetCode === 'NATIVE';
+  if (!isNativeAsset) {
+    const expectedIssuer = invoice.assetIssuer?.trim() ?? '';
+    const receivedIssuer = payment.assetIssuer?.trim() ?? '';
+    if (!expectedIssuer || receivedIssuer !== expectedIssuer) {
+      return {
+        matchResult: 'WRONG_ASSET',
+        invoiceId: invoice.id,
+        isTerminalMatch: false,
+        requiresManualReview: true,
+        notes: `Asset issuer mismatch for ${invoiceAssetCode}: expected "${expectedIssuer}", received "${receivedIssuer || 'none'}".`,
+      };
+    }
+  }
+
   return {
     matchResult: 'MATCHED',
     invoiceId: invoice.id,
