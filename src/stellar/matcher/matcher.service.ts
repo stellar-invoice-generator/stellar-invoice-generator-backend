@@ -115,12 +115,24 @@ export function evaluatePayment(
   // Rule 5 (Step 68): Compute exact Decimal remaining balance and cumulative paid amount
   const balances = computePaymentBalances(invoice, payment.amount);
   const { remaining, paymentDec, formattedNewTotalPaid } = balances;
-  // Silence unused lint until Rules 6-8 branch on comparisons in Steps 69-71
-  void isEqualAmount;
+
+  // Rule 6 (Step 69): Exact remaining balance match -> MATCHED & PAID
+  if (isEqualAmount(paymentDec, remaining)) {
+    return {
+      matchResult: 'MATCHED',
+      invoiceId: invoice.id,
+      newInvoiceStatus: 'PAID',
+      newTotalPaid: formattedNewTotalPaid,
+      remainingBalance: '0.0000000',
+      paidDate: payment.timestamp,
+      isTerminalMatch: true,
+      requiresManualReview: false,
+      notes: `Exact payment matched invoice ${invoice.reference}; marked PAID.`,
+    };
+  }
+
   void isLessThan;
   void isGreaterThan;
-  void remaining;
-  void paymentDec;
 
   return {
     matchResult: 'MATCHED',

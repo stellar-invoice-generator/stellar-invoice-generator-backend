@@ -144,8 +144,22 @@ describe('Step 68: Rule 5 — Exact Decimal Remaining Balance Calculation', () =
   });
 });
 
+describe('Step 69: Rule 6 — Exact Remaining Balance Match (MATCHED -> PAID)', () => {
+  it('should return MATCHED and transition PENDING invoice to PAID when payment equals remaining balance', () => {
+    const result = evaluatePayment(baseInvoice, basePayment);
+
+    expect(result.matchResult).toBe('MATCHED');
+    expect(result.invoiceId).toBe(baseInvoice.id);
+    expect(result.newInvoiceStatus).toBe('PAID');
+    expect(result.newTotalPaid).toBe('100.0000000');
+    expect(result.remainingBalance).toBe('0.0000000');
+    expect(result.paidDate).toEqual(basePayment.timestamp);
+    expect(result.isTerminalMatch).toBe(true);
+    expect(result.requiresManualReview).toBe(false);
+  });
+});
+
 describe('Stage 7: Remaining Pending Rules', () => {
-  it.todo('exact payment match: correct memo, asset code, issuer, and exact amount');
   it.todo('underpayment: valid memo and asset, but amount is less than remaining balance');
   it.todo('overpayment: valid memo and asset, amount exceeds invoice total');
   it.todo('expired invoice payment: memo matches an invoice in EXPIRED status');
