@@ -114,6 +114,19 @@ export function evaluatePayment(
   // Rule 5 (Step 68): Compute exact Decimal remaining balance and cumulative paid amount
   const balances = computePaymentBalances(invoice, payment.amount);
   const { remaining, paymentDec, formattedNewTotalPaid } = balances;
+  // Rule 10 (Step 73): Payments for cancelled invoices are linked for review,
+  // but never settle or mutate the cancelled invoice automatically.
+  if (invoice.status === 'CANCELLED') {
+    return {
+      matchResult: 'MATCHED',
+      invoiceId: invoice.id,
+      newInvoiceStatus: 'CANCELLED',
+      isTerminalMatch: true,
+      requiresManualReview: true,
+      notes: `Payment received for CANCELLED invoice ${invoice.reference}; merchant review is required to decide whether to refund it.`,
+    };
+  }
+
   const isExpiredInvoice = invoice.status === 'EXPIRED';
   const expiredNotePrefix = isExpiredInvoice
     ? 'Late payment received on EXPIRED invoice (flagged for merchant review): '
