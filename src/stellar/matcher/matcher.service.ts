@@ -131,7 +131,22 @@ export function evaluatePayment(
     };
   }
 
-  void isLessThan;
+  // Rule 7 (Step 70): Partial payment < remaining -> UNDERPAID & PARTIALLY_PAID
+  if (isLessThan(paymentDec, remaining)) {
+    const newRemaining = formatStellarAmount(remaining.minus(paymentDec));
+    return {
+      matchResult: 'UNDERPAID',
+      invoiceId: invoice.id,
+      newInvoiceStatus: 'PARTIALLY_PAID',
+      newTotalPaid: formattedNewTotalPaid,
+      remainingBalance: newRemaining,
+      paidDate: null,
+      isTerminalMatch: false,
+      requiresManualReview: false,
+      notes: `Partial payment credited to ${invoice.reference}; ${newRemaining} ${invoiceAssetCode} remaining.`,
+    };
+  }
+
   void isGreaterThan;
 
   return {
