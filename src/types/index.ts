@@ -124,6 +124,25 @@ export interface InvoiceDTO {
   items?: InvoiceItemDTO[];
 }
 
+export interface PublicInvoiceDTO {
+  reference: string;
+  amount: string;
+  amountPaid: string;
+  remainingBalance: string;
+  assetCode: string;
+  assetIssuer?: string | null;
+  description: string;
+  dueDate: Date;
+  status: InvoiceStatus;
+  paymentLink?: string | null;
+  paidDate?: Date | null;
+  merchant: {
+    businessName: string;
+    walletAddress: string;
+  };
+  items?: InvoiceItemDTO[];
+}
+
 export interface PaymentDTO {
   id: string;
   invoiceId?: string | null;

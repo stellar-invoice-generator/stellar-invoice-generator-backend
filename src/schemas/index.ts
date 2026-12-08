@@ -17,27 +17,58 @@
 
 import { z } from 'zod';
 import { isValidStellarAddress } from '../utils/stellarAddress.util.js';
+import { toDecimal } from '../utils/amount.util.js';
+import { INVOICE_STATUSES } from '../types/index.js';
 
 export const StellarAddressSchema = z
   .string()
   .regex(/^G[A-Z2-7]{55}$/, 'Invalid Stellar public address format (must start with G and be 56 characters)')
   .refine(isValidStellarAddress, 'Invalid Stellar public address checksum');
 
-export const InvoiceItemSchema = z.object({
-  description: z.string().min(1).max(255),
-  quantity: z.number().int().positive(),
-  unitPrice: z.string().regex(/^\d+(\.\d{1,7})?$/, 'Unit price must be a valid decimal string with up to 7 decimal places'),
+export const UuidParamSchema = z.object({
+  id: z.string().uuid('Invalid UUID parameter'),
 });
 
-export const CreateInvoiceSchema = z.object({
-  customerId: z.string().uuid().optional(),
-  amount: z.string().regex(/^\d+(\.\d{1,7})?$/, 'Amount must be a valid decimal string with up to 7 decimal places'),
-  assetCode: z.string().min(1).max(12),
-  assetIssuer: StellarAddressSchema.optional().nullable(),
-  description: z.string().min(1).max(255),
-  dueDate: z.string().datetime(),
-  items: z.array(InvoiceItemSchema).optional(),
+export const InvoiceReferenceParamSchema = z.object({
+  reference: z.string().trim().min(3, 'Invoice reference is required').max(28),
 });
+
+export const InvoiceItemSchema = z.object({
+  description: z.string().trim().min(1, 'Line item description is required').max(255),
+  quantity: z.number().int().positive('Line item quantity must be a positive integer'),
+  unitPrice: z
+    .string()
+    .regex(/^\d+(\.\d{1,7})?$/, 'Unit price must be a valid decimal string with up to 7 decimal places')
+    .refine((val) => toDecimal(val).gt(0), 'Unit price must be greater than 0'),
+});
+
+export const CreateInvoiceSchema = z
+  .object({
+    customerId: z.string().uuid().optional(),
+    amount: z
+      .string()
+      .regex(/^\d+(\.\d{1,7})?$/, 'Amount must be a valid decimal string with up to 7 decimal places')
+      .refine((val) => toDecimal(val).gt(0), 'Invoice amount must be greater than 0'),
+    assetCode: z
+      .string()
+      .trim()
+      .toUpperCase()
+      .regex(/^[A-Z0-9]{1,12}$/, 'Asset code must be 1-12 alphanumeric characters'),
+    assetIssuer: StellarAddressSchema.optional().nullable(),
+    description: z.string().trim().min(1, 'Invoice description is required').max(255),
+    dueDate: z.string().datetime(),
+    items: z.array(InvoiceItemSchema).optional(),
+  })
+  .superRefine((data, ctx) => {
+    const isNative = data.assetCode === 'XLM' || data.assetCode === 'NATIVE';
+    if (!isNative && !data.assetIssuer) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['assetIssuer'],
+        message: `assetIssuer is required for non-native asset "${data.assetCode}"`,
+      });
+    }
+  });
 
 export const MerchantProfileSchema = z.object({
   name: z.string().trim().min(1, 'Name is required').max(100),
@@ -68,9 +99,15 @@ export const PaginationQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(20),
 });
 
+export const ListInvoicesQuerySchema = PaginationQuerySchema.extend({
+  status: z.enum(INVOICE_STATUSES).optional(),
+});
+
 export type CreateCustomerInput = z.infer<typeof CreateCustomerSchema>;
 export type UpdateCustomerInput = z.infer<typeof UpdateCustomerSchema>;
 export type PaginationQueryInput = z.infer<typeof PaginationQuerySchema>;
+export type ListInvoicesQueryInput = z.infer<typeof ListInvoicesQuerySchema>;
+export type CreateInvoiceInput = z.infer<typeof CreateInvoiceSchema>;
 
 export const PaymentRecordSchema = z.object({
   txHash: z.string().regex(/^[0-9a-fA-F]{64}$/, 'Stellar transaction hash must be 64 hexadecimal characters'),

@@ -22,7 +22,20 @@
 import { Request, Response, NextFunction, RequestHandler } from 'express';
 import { AuthCredentials, IAuthProvider } from '../modules/auth/auth.interface.js';
 import { getAuthProvider } from '../modules/auth/auth.service.js';
+import { UnauthorizedError } from './errorHandler.middleware.js';
 import { logger } from '../utils/logger.util.js';
+
+/**
+ * Extracts and asserts the authenticated merchantId from Express req.user.
+ * Throws UnauthorizedError (401) when no authenticated merchant context is present.
+ */
+export function resolveAuthenticatedMerchantId(req: Request): string {
+  const merchantId = req.user?.merchantId;
+  if (!merchantId || typeof merchantId !== 'string' || merchantId.trim() === '') {
+    throw new UnauthorizedError('Authenticated merchant profile is required.');
+  }
+  return merchantId;
+}
 
 /**
  * Extracts authentication credentials (token or API key) from incoming request headers.

@@ -3,7 +3,9 @@
  * @summary Unit and validation tests for Customer schemas, services, and tenant isolation.
  */
 
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import {
   CreateCustomerSchema,
   UpdateCustomerSchema,
@@ -12,7 +14,12 @@ import {
 import {
   createCustomer,
   listCustomers,
+  getCustomerById,
+  updateCustomer,
 } from '../src/modules/customers/customers.service.js';
+import { IAuthProvider } from '../src/modules/auth/auth.interface.js';
+import { createApp } from '../src/server.js';
+import { CustomerDTO } from '../src/types/index.js';
 import {
   BadRequestError,
   ConflictError,
@@ -271,5 +278,167 @@ describe('Step 48: Customers Service - listCustomers(merchantId, options)', () =
     await expect(listCustomers(merchantId, { page: 0 }, mockPrisma)).rejects.toThrow(BadRequestError);
     await expect(listCustomers(merchantId, { limit: 500 }, mockPrisma)).rejects.toThrow(BadRequestError);
     expect(mockPrisma.customer.findMany).not.toHaveBeenCalled();
+  });
+});
+
+describe('Step 49 & 50: Customers Controller, Routes & Cross-Tenant Isolation', () => {
+  const merchantAId = '11111111-1111-4111-8111-111111111111';
+  const merchantBId = '22222222-2222-4222-8222-222222222222';
+  const store = new Map<string, CustomerDTO>();
+
+  let server: http.Server;
+  let baseUrl: string;
+  let seq = 1;
+
+  beforeAll(async () => {
+    const authProvider: IAuthProvider = {
+      mode: 'api_key',
+      authenticate: vi.fn(async ({ apiKey }) => {
+        if (apiKey === 'merchant-a-key') {
+          return { authUserId: 'auth-a', email: 'a@test.io', merchantId: merchantAId, role: 'merchant' };
+        }
+        if (apiKey === 'merchant-b-key') {
+          return { authUserId: 'auth-b', email: 'b@test.io', merchantId: merchantBId, role: 'merchant' };
+        }
+        return null;
+      }),
+      verifyApiKey: vi.fn().mockResolvedValue(null),
+      verifyToken: vi.fn().mockResolvedValue(null),
+    };
+
+    const app = createApp({
+      authProvider,
+      customersService: {
+        createCustomer: async (merchantId, data) => {
+          const id = `00000000-0000-4000-8000-${String(seq++).padStart(12, '0')}`;
+          const now = new Date();
+          const record: CustomerDTO = {
+            id,
+            merchantId,
+            name: data.name,
+            email: data.email,
+            phone: data.phone ?? null,
+            createdAt: now,
+            updatedAt: now,
+          };
+          store.set(id, record);
+          return record;
+        },
+        listCustomers: async (merchantId, options = {}) => {
+          const page = options.page ?? 1;
+          const limit = options.limit ?? 20;
+          const all = Array.from(store.values()).filter((c) => c.merchantId === merchantId);
+          return {
+            items: all.slice((page - 1) * limit, page * limit),
+            pagination: {
+              page,
+              limit,
+              total: all.length,
+              totalPages: all.length === 0 ? 0 : Math.ceil(all.length / limit),
+            },
+          };
+        },
+        getCustomerById: async (merchantId, customerId) => {
+          const found = store.get(customerId);
+          if (!found || found.merchantId !== merchantId) {
+            throw new NotFoundError('Customer not found.');
+          }
+          return found;
+        },
+        updateCustomer: async (merchantId, customerId, data) => {
+          const found = store.get(customerId);
+          if (!found || found.merchantId !== merchantId) {
+            throw new NotFoundError('Customer not found.');
+          }
+          const updated: CustomerDTO = {
+            ...found,
+            ...data,
+            updatedAt: new Date(),
+          };
+          store.set(customerId, updated);
+          return updated;
+        },
+      },
+    });
+
+    await new Promise<void>((resolve) => {
+      server = app.listen(0, '127.0.0.1', () => {
+        const addr = server.address() as AddressInfo;
+        baseUrl = `http://127.0.0.1:${addr.port}`;
+        resolve();
+      });
+    });
+  });
+
+  afterAll(async () => {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  it('should enforce strict tenant scoping in getCustomerById and updateCustomer service methods', async () => {
+    const mockPrisma = {
+      customer: {
+        findFirst: vi.fn().mockResolvedValue(null),
+        update: vi.fn(),
+      },
+    } as unknown as typeof prisma;
+
+    await expect(
+      getCustomerById(merchantAId, '99999999-9999-4999-8999-999999999999', mockPrisma),
+    ).rejects.toThrow(NotFoundError);
+
+    await expect(
+      updateCustomer(
+        merchantAId,
+        '99999999-9999-4999-8999-999999999999',
+        { name: 'Hijack' },
+        mockPrisma,
+      ),
+    ).rejects.toThrow(NotFoundError);
+    expect(mockPrisma.customer.update).not.toHaveBeenCalled();
+  });
+
+  it('Step 50: should prevent Merchant A from viewing, listing, or editing Merchant B customer records', async () => {
+    // Merchant B creates a customer
+    const createBRes = await fetch(`${baseUrl}/api/v1/customers`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-API-Key': 'merchant-b-key' },
+      body: JSON.stringify({
+        name: 'Merchant B Client',
+        email: 'client@merchantb.io',
+      }),
+    });
+    expect(createBRes.status).toBe(201);
+    const createdB = (await createBRes.json()) as { data: CustomerDTO };
+    const merchantBCustomerId = createdB.data.id;
+
+    // Merchant A lists customers -> must NOT see Merchant B's customer
+    const listARes = await fetch(`${baseUrl}/api/v1/customers`, {
+      headers: { 'X-API-Key': 'merchant-a-key' },
+    });
+    expect(listARes.status).toBe(200);
+    const listAJson = (await listARes.json()) as { data: { items: CustomerDTO[] } };
+    expect(listAJson.data.items.some((c) => c.id === merchantBCustomerId)).toBe(false);
+
+    // Merchant A tries to GET Merchant B's customer -> 404 Not Found
+    const getAOnBRes = await fetch(`${baseUrl}/api/v1/customers/${merchantBCustomerId}`, {
+      headers: { 'X-API-Key': 'merchant-a-key' },
+    });
+    expect(getAOnBRes.status).toBe(404);
+
+    // Merchant A tries to PUT/edit Merchant B's customer -> 404 Not Found
+    const putAOnBRes = await fetch(`${baseUrl}/api/v1/customers/${merchantBCustomerId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', 'X-API-Key': 'merchant-a-key' },
+      body: JSON.stringify({ name: 'Tampered By Merchant A' }),
+    });
+    expect(putAOnBRes.status).toBe(404);
+
+    // Merchant B can still view and edit their own customer cleanly
+    const getBRes = await fetch(`${baseUrl}/api/v1/customers/${merchantBCustomerId}`, {
+      headers: { 'X-API-Key': 'merchant-b-key' },
+    });
+    expect(getBRes.status).toBe(200);
+    const getBJson = (await getBRes.json()) as { data: CustomerDTO };
+    expect(getBJson.data.name).toBe('Merchant B Client');
   });
 });

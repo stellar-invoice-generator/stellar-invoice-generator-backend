@@ -20,7 +20,7 @@
  */
 
 import http from 'node:http';
-import express, { Express, Request, Response } from 'express';
+import express, { Express, Request, RequestHandler, Response } from 'express';
 import helmet from 'helmet';
 import cors from 'cors';
 import { pinoHttp } from 'pino-http';
@@ -31,11 +31,18 @@ import { IAuthProvider } from './modules/auth/auth.interface.js';
 import { createAuthRouter } from './modules/auth/auth.routes.js';
 import { MerchantsServiceDeps } from './modules/merchants/merchants.controller.js';
 import { createMerchantsRouter } from './modules/merchants/merchants.routes.js';
+import { CustomersServiceDeps } from './modules/customers/customers.controller.js';
+import { createCustomersRouter } from './modules/customers/customers.routes.js';
+import { InvoicesServiceDeps } from './modules/invoices/invoices.controller.js';
+import { createInvoicesRouter } from './modules/invoices/invoices.routes.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.middleware.js';
 
 export interface CreateAppOptions {
   authProvider?: IAuthProvider;
   merchantsService?: MerchantsServiceDeps;
+  customersService?: CustomersServiceDeps;
+  invoicesService?: InvoicesServiceDeps;
+  publicRateLimiter?: RequestHandler;
   registerRoutes?: (app: Express) => void;
 }
 
@@ -99,6 +106,21 @@ export function createApp(options: CreateAppOptions = {}): Express {
     createMerchantsRouter({
       authProvider: options.authProvider,
       merchantsService: options.merchantsService,
+    }),
+  );
+  app.use(
+    '/api/v1/customers',
+    createCustomersRouter({
+      authProvider: options.authProvider,
+      customersService: options.customersService,
+    }),
+  );
+  app.use(
+    '/api/v1/invoices',
+    createInvoicesRouter({
+      authProvider: options.authProvider,
+      invoicesService: options.invoicesService,
+      publicRateLimiter: options.publicRateLimiter,
     }),
   );
 

@@ -1,19 +1,149 @@
 /**
- * @file apps/api/src/modules/invoices/invoices.controller.ts
- * @summary Controller handling invoice REST API requests.
+ * @file src/modules/invoices/invoices.controller.ts
+ * @summary Controller handling invoice REST API and public checkout requests.
  * 
  * Purpose:
- *   Handles endpoints for creating invoices, listing with status filtering, fetching by ID,
- *   cancelling pending invoices, and public reference lookups for the payment page.
+ *   [Step 59] Maps validated Express requests to invoices.service.ts calls:
+ *   - POST /api/v1/invoices
+ *   - GET  /api/v1/invoices
+ *   - GET  /api/v1/invoices/:id
+ *   - POST /api/v1/invoices/:id/cancel
+ *   - GET  /api/v1/invoices/public/:reference
  * 
  * Inputs:
- *   - Express Request (authenticated merchant or public rate-limited requester).
+ *   - Express Request (authenticated merchant context or public reference param).
  * 
  * Outputs:
- *   - Express Response with invoice payloads.
+ *   - Express JSON response with InvoiceDTO, PaginatedResult<InvoiceDTO>, or PublicInvoiceDTO.
  * 
  * Interacting Modules:
  *   - Invokes invoices.service.ts.
  *   - Bound in invoices.routes.ts.
  */
 
+import { NextFunction, Request, Response } from 'express';
+import { resolveAuthenticatedMerchantId } from '../../middleware/auth.middleware.js';
+import {
+  CreateInvoiceDTO,
+  InvoiceDTO,
+  PaginatedResult,
+  PublicInvoiceDTO,
+} from '../../types/index.js';
+import {
+  cancelInvoice,
+  createInvoice,
+  getInvoiceById,
+  getPublicInvoiceByReference,
+  listInvoices,
+  ListInvoicesFilter,
+} from './invoices.service.js';
+
+export interface InvoicesServiceDeps {
+  createInvoice: (merchantId: string, dto: CreateInvoiceDTO) => Promise<InvoiceDTO>;
+  getInvoiceById: (merchantId: string, invoiceId: string) => Promise<InvoiceDTO>;
+  listInvoices: (
+    merchantId: string,
+    filter?: ListInvoicesFilter,
+  ) => Promise<PaginatedResult<InvoiceDTO>>;
+  cancelInvoice: (merchantId: string, invoiceId: string) => Promise<InvoiceDTO>;
+  getPublicInvoiceByReference: (reference: string) => Promise<PublicInvoiceDTO>;
+}
+
+/**
+ * Factory creating invoice controller handlers with injectable service dependencies.
+ */
+export function createInvoicesController(
+  service: InvoicesServiceDeps = {
+    createInvoice: (merchantId, dto) => createInvoice(merchantId, dto),
+    getInvoiceById: (merchantId, invoiceId) => getInvoiceById(merchantId, invoiceId),
+    listInvoices: (merchantId, filter) => listInvoices(merchantId, filter),
+    cancelInvoice: (merchantId, invoiceId) => cancelInvoice(merchantId, invoiceId),
+    getPublicInvoiceByReference: (reference) => getPublicInvoiceByReference(reference),
+  },
+) {
+  async function createInvoiceHandler(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    try {
+      const merchantId = resolveAuthenticatedMerchantId(req);
+      const created = await service.createInvoice(merchantId, req.body as CreateInvoiceDTO);
+      res.status(201).json({ status: 'ok', data: created });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async function listInvoicesHandler(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    try {
+      const merchantId = resolveAuthenticatedMerchantId(req);
+      const filter = req.query as unknown as ListInvoicesFilter;
+      const result = await service.listInvoices(merchantId, filter);
+      res.status(200).json({ status: 'ok', data: result });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async function getInvoiceHandler(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    try {
+      const merchantId = resolveAuthenticatedMerchantId(req);
+      const invoice = await service.getInvoiceById(merchantId, req.params.id);
+      res.status(200).json({ status: 'ok', data: invoice });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async function cancelInvoiceHandler(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    try {
+      const merchantId = resolveAuthenticatedMerchantId(req);
+      const cancelled = await service.cancelInvoice(merchantId, req.params.id);
+      res.status(200).json({ status: 'ok', data: cancelled });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async function getPublicInvoiceHandler(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    try {
+      const publicInvoice = await service.getPublicInvoiceByReference(req.params.reference);
+      res.status(200).json({ status: 'ok', data: publicInvoice });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  return {
+    createInvoiceHandler,
+    listInvoicesHandler,
+    getInvoiceHandler,
+    cancelInvoiceHandler,
+    getPublicInvoiceHandler,
+  };
+}
+
+const defaultController = createInvoicesController();
+
+export const createInvoiceHandler = defaultController.createInvoiceHandler;
+export const listInvoicesHandler = defaultController.listInvoicesHandler;
+export const getInvoiceHandler = defaultController.getInvoiceHandler;
+export const cancelInvoiceHandler = defaultController.cancelInvoiceHandler;
+export const getPublicInvoiceHandler = defaultController.getPublicInvoiceHandler;

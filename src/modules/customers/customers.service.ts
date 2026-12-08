@@ -31,6 +31,7 @@ import {
 import {
   CreateCustomerSchema,
   PaginationQuerySchema,
+  UpdateCustomerSchema,
 } from '../../schemas/index.js';
 import {
   CreateCustomerDTO,
@@ -184,4 +185,99 @@ export async function listCustomers(
       totalPages,
     },
   };
+}
+
+/**
+ * Retrieves a single customer strictly scoped to the authenticated merchantId.
+ * Returns NotFoundError if the customer does not exist or belongs to another merchant.
+ */
+export async function getCustomerById(
+  merchantId: string,
+  customerId: string,
+  client: typeof prisma = prisma,
+): Promise<CustomerDTO> {
+  const scopedMerchantId = assertMerchantId(merchantId);
+
+  if (!customerId || typeof customerId !== 'string' || customerId.trim() === '') {
+    throw new BadRequestError('Customer ID is required.');
+  }
+
+  const customer = await client.customer.findFirst({
+    where: {
+      id: customerId.trim(),
+      merchantId: scopedMerchantId,
+    },
+  });
+
+  if (!customer) {
+    throw new NotFoundError('Customer not found.');
+  }
+
+  return toCustomerDTO(customer);
+}
+
+/**
+ * Updates a customer record strictly scoped to the authenticated merchantId.
+ * Prevents cross-tenant modification and enforces per-merchant email uniqueness.
+ */
+export async function updateCustomer(
+  merchantId: string,
+  customerId: string,
+  data: Partial<CreateCustomerDTO>,
+  client: typeof prisma = prisma,
+): Promise<CustomerDTO> {
+  const scopedMerchantId = assertMerchantId(merchantId);
+
+  if (!customerId || typeof customerId !== 'string' || customerId.trim() === '') {
+    throw new BadRequestError('Customer ID is required.');
+  }
+
+  const parsed = UpdateCustomerSchema.safeParse(data);
+  if (!parsed.success) {
+    throw new BadRequestError(
+      'Invalid customer update payload',
+      formatZodValidationErrors(parsed.error),
+    );
+  }
+
+  const scopedCustomerId = customerId.trim();
+  const existing = await client.customer.findFirst({
+    where: {
+      id: scopedCustomerId,
+      merchantId: scopedMerchantId,
+    },
+  });
+
+  if (!existing) {
+    throw new NotFoundError('Customer not found.');
+  }
+
+  if (parsed.data.email && parsed.data.email !== existing.email) {
+    const emailConflict = await client.customer.findFirst({
+      where: {
+        merchantId: scopedMerchantId,
+        email: parsed.data.email,
+        NOT: { id: scopedCustomerId },
+      },
+    });
+    if (emailConflict) {
+      throw new ConflictError('Another customer with this email already exists for this merchant.');
+    }
+  }
+
+  const updated = await client.customer.update({
+    where: { id: scopedCustomerId },
+    data: {
+      ...(parsed.data.name !== undefined ? { name: parsed.data.name } : {}),
+      ...(parsed.data.email !== undefined ? { email: parsed.data.email } : {}),
+      ...(parsed.data.phone !== undefined ? { phone: parsed.data.phone } : {}),
+    },
+  });
+
+  logger.info(
+    { merchantId: scopedMerchantId, customerId: updated.id },
+    'Customer record updated',
+  );
+
+  return toCustomerDTO(updated);
 }

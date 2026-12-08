@@ -19,24 +19,13 @@
  */
 
 import { NextFunction, Request, Response } from 'express';
-import { UnauthorizedError } from '../../middleware/errorHandler.middleware.js';
+import { resolveAuthenticatedMerchantId } from '../../middleware/auth.middleware.js';
 import { getProfile, updateWalletAddress } from './merchants.service.js';
 import { MerchantDTO } from '../../types/index.js';
 
 export interface MerchantsServiceDeps {
   getProfile: (merchantId: string) => Promise<MerchantDTO>;
   updateWalletAddress: (merchantId: string, newAddress: string) => Promise<MerchantDTO>;
-}
-
-/**
- * Extracts and asserts the authenticated merchantId from Express req.user.
- */
-function resolveAuthenticatedMerchantId(req: Request): string {
-  const merchantId = req.user?.merchantId;
-  if (!merchantId || typeof merchantId !== 'string' || merchantId.trim() === '') {
-    throw new UnauthorizedError('Authenticated merchant profile is required.');
-  }
-  return merchantId;
 }
 
 /**

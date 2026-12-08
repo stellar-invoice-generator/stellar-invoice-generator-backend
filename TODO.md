@@ -64,22 +64,22 @@ For the complete granular breakdown, see [100_step_implementation_plan.md](file:
 - [x] **Step 46**: Define `CreateCustomerSchema` in `src/schemas/index.ts`.
 - [x] **Step 47**: Implement `createCustomer(merchantId, data)` in `src/modules/customers/customers.service.ts`.
 - [x] **Step 48**: Implement `listCustomers(merchantId)` with pagination in `src/modules/customers/customers.service.ts`.
-- [ ] **Step 49**: Implement `customers.controller.ts` and `customers.routes.ts`.
-- [ ] **Step 50**: Write integration tests verifying Merchant A cannot view or edit Merchant B's customer records.
+- [x] **Step 49**: Implement `customers.controller.ts` and `customers.routes.ts`.
+- [x] **Step 50**: Write integration tests verifying Merchant A cannot view or edit Merchant B's customer records.
 
 ### Stage 6: Invoice Lifecycle & Public Checkout (Steps 51–62)
-- [ ] **Step 51**: Define `CreateInvoiceSchema` in `src/schemas/index.ts` with line items and decimal amount validation.
-- [ ] **Step 52**: Implement reference collision retry loop in `src/modules/invoices/invoices.service.ts`.
-- [ ] **Step 53**: Implement `createInvoice(merchantId, dto)` creating invoice in `PENDING` status with line items.
-- [ ] **Step 54**: Generate and attach SEP-7 `paymentLink` automatically on invoice creation.
-- [ ] **Step 55**: Implement `getInvoiceById(merchantId, invoiceId)` in `src/modules/invoices/invoices.service.ts`.
-- [ ] **Step 56**: Implement `listInvoices(merchantId, statusFilter)` in `src/modules/invoices/invoices.service.ts`.
-- [ ] **Step 57**: Implement `cancelInvoice(merchantId, invoiceId)` allowing cancellation only for `PENDING` invoices.
-- [ ] **Step 58**: Implement `getPublicInvoiceByReference(reference)` returning sanitized public invoice details (no secret data).
-- [ ] **Step 59**: Implement `invoices.controller.ts` mapping request bodies to service calls.
-- [ ] **Step 60**: Wire up authenticated merchant routes in `src/modules/invoices/invoices.routes.ts`.
-- [ ] **Step 61**: Expose `GET /api/v1/invoices/public/:reference` with rate limiting.
-- [ ] **Step 62**: Write tests in `test/invoices.test.ts` testing invoice creation, reference generation, and cancellation transitions.
+- [x] **Step 51**: Define `CreateInvoiceSchema` in `src/schemas/index.ts` with line items and decimal amount validation.
+- [x] **Step 52**: Implement reference collision retry loop in `src/modules/invoices/invoices.service.ts`.
+- [x] **Step 53**: Implement `createInvoice(merchantId, dto)` creating invoice in `PENDING` status with line items.
+- [x] **Step 54**: Generate and attach SEP-7 `paymentLink` automatically on invoice creation.
+- [x] **Step 55**: Implement `getInvoiceById(merchantId, invoiceId)` in `src/modules/invoices/invoices.service.ts`.
+- [x] **Step 56**: Implement `listInvoices(merchantId, statusFilter)` in `src/modules/invoices/invoices.service.ts`.
+- [x] **Step 57**: Implement `cancelInvoice(merchantId, invoiceId)` allowing cancellation only for `PENDING` invoices.
+- [x] **Step 58**: Implement `getPublicInvoiceByReference(reference)` returning sanitized public invoice details (no secret data).
+- [x] **Step 59**: Implement `invoices.controller.ts` mapping request bodies to service calls.
+- [x] **Step 60**: Wire up authenticated merchant routes in `src/modules/invoices/invoices.routes.ts`.
+- [x] **Step 61**: Expose `GET /api/v1/invoices/public/:reference` with rate limiting.
+- [x] **Step 62**: Write tests in `test/invoices.test.ts` testing invoice creation, reference generation, and cancellation transitions.
 
 ### Stage 7: Pure Payment Matcher & Unit Tests (Steps 63–75)
 - [ ] **Step 63**: Define pure evaluation input and output interfaces in `src/stellar/matcher/matcher.types.ts`.
