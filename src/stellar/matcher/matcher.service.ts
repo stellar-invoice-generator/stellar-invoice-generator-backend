@@ -23,6 +23,36 @@ import {
   MatcherInvoiceCandidate,
   MatcherPaymentInput,
 } from './matcher.types.js';
+import {
+  addAmounts,
+  calculateRemainingBalance,
+  formatStellarAmount,
+  isEqualAmount,
+  isGreaterThan,
+  isLessThan,
+  toDecimal,
+} from '../../utils/amount.util.js';
+
+/**
+ * Rule 5 (Step 68): Computes exact remaining balance and cumulative total paid
+ * using 7-decimal Decimal.js precision (zero IEEE 754 float drift).
+ */
+export function computePaymentBalances(
+  invoice: Pick<MatcherInvoiceCandidate, 'amount' | 'amountPaid'>,
+  paymentAmount: string,
+) {
+  const remaining = calculateRemainingBalance(invoice.amount, invoice.amountPaid);
+  const newTotalPaid = addAmounts(invoice.amountPaid, paymentAmount);
+  const paymentDec = toDecimal(paymentAmount);
+
+  return {
+    remaining,
+    newTotalPaid,
+    paymentDec,
+    formattedRemaining: formatStellarAmount(remaining.gt(0) ? remaining : '0'),
+    formattedNewTotalPaid: formatStellarAmount(newTotalPaid),
+  };
+}
 
 /**
  * Pure payment evaluation engine.
@@ -82,9 +112,21 @@ export function evaluatePayment(
     }
   }
 
+  // Rule 5 (Step 68): Compute exact Decimal remaining balance and cumulative paid amount
+  const balances = computePaymentBalances(invoice, payment.amount);
+  const { remaining, paymentDec, formattedNewTotalPaid } = balances;
+  // Silence unused lint until Rules 6-8 branch on comparisons in Steps 69-71
+  void isEqualAmount;
+  void isLessThan;
+  void isGreaterThan;
+  void remaining;
+  void paymentDec;
+
   return {
     matchResult: 'MATCHED',
     invoiceId: invoice.id,
+    newTotalPaid: formattedNewTotalPaid,
+    remainingBalance: balances.formattedRemaining,
     isTerminalMatch: true,
     requiresManualReview: false,
     notes: `Payment matched invoice ${invoice.reference}.`,

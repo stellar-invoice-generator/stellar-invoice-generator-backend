@@ -4,7 +4,10 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { evaluatePayment } from '../src/stellar/matcher/matcher.service.js';
+import {
+  evaluatePayment,
+  computePaymentBalances,
+} from '../src/stellar/matcher/matcher.service.js';
 import {
   MatcherInvoiceCandidate,
   MatcherPaymentInput,
@@ -121,6 +124,23 @@ describe('Step 67: Rule 4 — Non-Native Asset Issuer Validation (Anti-Spoofing)
       assetIssuer: null,
     });
     expect(missingIssuerResult.matchResult).toBe('WRONG_ASSET');
+  });
+});
+
+describe('Step 68: Rule 5 — Exact Decimal Remaining Balance Calculation', () => {
+  it('should compute remaining balance and cumulative newTotalPaid with zero float drift', () => {
+    const partialInvoice: MatcherInvoiceCandidate = {
+      ...baseInvoice,
+      amount: '0.3000000',
+      amountPaid: '0.1000000',
+      status: 'PARTIALLY_PAID',
+    };
+
+    const balances = computePaymentBalances(partialInvoice, '0.2000000');
+
+    expect(balances.formattedRemaining).toBe('0.2000000');
+    expect(balances.formattedNewTotalPaid).toBe('0.3000000');
+    expect(balances.paymentDec.eq(balances.remaining)).toBe(true);
   });
 });
 
