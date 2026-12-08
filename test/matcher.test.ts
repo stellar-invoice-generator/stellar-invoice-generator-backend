@@ -196,6 +196,25 @@ describe('Step 71: Rule 8 — Overpayment (OVERPAID -> OVERPAID)', () => {
   });
 });
 
+describe('Step 72: Rule 9 — Late Payment on EXPIRED Invoice', () => {
+  it('should mark EXPIRED invoice as PAID on exact match while flagging requiresManualReview', () => {
+    const expiredInvoice: MatcherInvoiceCandidate = {
+      ...baseInvoice,
+      status: 'EXPIRED',
+    };
+
+    const result = evaluatePayment(expiredInvoice, basePayment);
+
+    expect(result.matchResult).toBe('MATCHED');
+    expect(result.newInvoiceStatus).toBe('PAID');
+    expect(result.newTotalPaid).toBe('100.0000000');
+    expect(result.remainingBalance).toBe('0.0000000');
+    expect(result.isTerminalMatch).toBe(true);
+    expect(result.requiresManualReview).toBe(true);
+    expect(result.notes).toContain('EXPIRED');
+  });
+});
+
 describe('Stage 7: Remaining Pending Rules', () => {
-  it.todo('expired invoice payment: memo matches an invoice in EXPIRED status');
+  it.todo('cancelled invoice payment: flags payment on CANCELLED invoice for manual review/refund (Step 73)');
 });

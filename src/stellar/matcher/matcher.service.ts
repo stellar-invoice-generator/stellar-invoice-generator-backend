@@ -114,8 +114,12 @@ export function evaluatePayment(
   // Rule 5 (Step 68): Compute exact Decimal remaining balance and cumulative paid amount
   const balances = computePaymentBalances(invoice, payment.amount);
   const { remaining, paymentDec, formattedNewTotalPaid } = balances;
+  const isExpiredInvoice = invoice.status === 'EXPIRED';
+  const expiredNotePrefix = isExpiredInvoice
+    ? 'Late payment received on EXPIRED invoice (flagged for merchant review): '
+    : '';
 
-  // Rule 6 (Step 69): Exact remaining balance match -> MATCHED & PAID
+  // Rule 6 (Step 69) & Rule 9 (Step 72): Exact remaining balance match -> MATCHED & PAID
   if (isEqualAmount(paymentDec, remaining)) {
     return {
       matchResult: 'MATCHED',
@@ -125,12 +129,12 @@ export function evaluatePayment(
       remainingBalance: '0.0000000',
       paidDate: payment.timestamp,
       isTerminalMatch: true,
-      requiresManualReview: false,
-      notes: `Exact payment matched invoice ${invoice.reference}; marked PAID.`,
+      requiresManualReview: isExpiredInvoice,
+      notes: `${expiredNotePrefix}Exact payment matched invoice ${invoice.reference}; marked PAID.`,
     };
   }
 
-  // Rule 7 (Step 70): Partial payment < remaining -> UNDERPAID & PARTIALLY_PAID
+  // Rule 7 (Step 70) & Rule 9 (Step 72): Partial payment < remaining -> UNDERPAID & PARTIALLY_PAID
   if (isLessThan(paymentDec, remaining)) {
     const newRemaining = formatStellarAmount(remaining.minus(paymentDec));
     return {
@@ -141,12 +145,12 @@ export function evaluatePayment(
       remainingBalance: newRemaining,
       paidDate: null,
       isTerminalMatch: false,
-      requiresManualReview: false,
-      notes: `Partial payment credited to ${invoice.reference}; ${newRemaining} ${invoiceAssetCode} remaining.`,
+      requiresManualReview: isExpiredInvoice,
+      notes: `${expiredNotePrefix}Partial payment credited to ${invoice.reference}; ${newRemaining} ${invoiceAssetCode} remaining.`,
     };
   }
 
-  // Rule 8 (Step 71): Overpayment > remaining -> OVERPAID & OVERPAID
+  // Rule 8 (Step 71) & Rule 9 (Step 72): Overpayment > remaining -> OVERPAID & OVERPAID
   const excessAmount = formatStellarAmount(paymentDec.minus(remaining));
   return {
     matchResult: 'OVERPAID',
@@ -157,6 +161,6 @@ export function evaluatePayment(
     paidDate: payment.timestamp,
     isTerminalMatch: true,
     requiresManualReview: true,
-    notes: `Overpayment on ${invoice.reference}: exceeded remaining balance by ${excessAmount} ${invoiceAssetCode}.`,
+    notes: `${expiredNotePrefix}Overpayment on ${invoice.reference}: exceeded remaining balance by ${excessAmount} ${invoiceAssetCode}.`,
   };
 }
