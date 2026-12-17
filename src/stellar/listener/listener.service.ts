@@ -44,3 +44,25 @@ export async function getLastCursor(
 
   return state.lastCursor;
 }
+
+/**
+ * Step 85: Idempotency pre-check querying Payment by its composite unique key
+ * (txHash, operationIndex). Prevents reprocessing already-settled operations.
+ */
+export async function isPaymentAlreadyProcessed(
+  txHash: string,
+  operationIndex: number,
+  client: Pick<typeof prisma, 'payment'> = prisma,
+): Promise<boolean> {
+  const existing = await client.payment.findUnique({
+    where: {
+      txHash_operationIndex: {
+        txHash,
+        operationIndex,
+      },
+    },
+    select: { id: true },
+  });
+
+  return Boolean(existing);
+}

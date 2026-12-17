@@ -108,7 +108,7 @@ For the complete granular breakdown, see [100_step_implementation_plan.md](file:
 
 ### Stage 9: Streaming Listener & Atomic Settlement (Steps 84–90)
 - [x] **Step 84**: Implement cursor retrieval `getLastCursor(streamName)` from `ListenerState` in `src/stellar/listener/listener.service.ts`.
-- [ ] **Step 85**: Implement idempotency check querying `Payment` by `(txHash, operationIndex)`.
+- [x] **Step 85**: Implement idempotency check querying `Payment` by `(txHash, operationIndex)`.
 - [ ] **Step 86**: Wire incoming payment stream to `MatcherService.evaluate(invoice, payment)`.
 - [ ] **Step 87**: Construct atomic database transaction: insert `Payment`, update `Invoice`, and update `ListenerState.lastCursor`.
 - [ ] **Step 88**: Handle duplicate insertion constraint errors (`P2002`) gracefully without crashing the listener stream.
