@@ -317,10 +317,41 @@ export class HorizonChainReader implements IChainReader {
     };
   }
 
+  /**
+   * Step 81: Fetches recent historical payments for an account in descending order
+   * for missed-payment reconciliation sweeps.
+   */
   async fetchRecentPayments(
-    _accountAddress: string,
-    _limit = 50,
+    accountAddress: string,
+    limit = 50,
   ): Promise<NormalizedChainPayment[]> {
-    return [];
+    assertValidStellarAddress(accountAddress, 'Horizon fetch accountAddress');
+
+    const safeLimit = Math.min(Math.max(Math.trunc(limit) || 50, 1), 200);
+    const page = await this.server
+      .payments()
+      .forAccount(accountAddress)
+      .join('transactions')
+      .order('desc')
+      .limit(safeLimit)
+      .call();
+
+    const rawRecords = (page.records ?? []) as unknown as HorizonPaymentOperationLike[];
+    const normalized: NormalizedChainPayment[] = [];
+
+    for (const record of rawRecords) {
+      if (!isSupportedPaymentOperation(record)) {
+        continue;
+      }
+
+      const memoInfo = await resolveTransactionMemo(
+        record,
+        this.server,
+        this.txMemoCache,
+      );
+      normalized.push(normalizeHorizonPayment(record, memoInfo));
+    }
+
+    return normalized;
   }
 }
