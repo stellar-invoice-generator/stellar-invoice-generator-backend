@@ -11,8 +11,10 @@ import {
   evaluateIncomingPayment,
   processIncomingPayment,
   isPrismaUniqueConstraintError,
+  computeBackoffDelay,
+  StellarPaymentListener,
 } from '../src/stellar/listener/listener.service.js';
-import { NormalizedChainPayment } from '../src/stellar/chainReader/chainReader.interface.js';
+import { IChainReader, NormalizedChainPayment } from '../src/stellar/chainReader/chainReader.interface.js';
 import { prisma } from '../src/config/prisma.js';
 
 describe('Step 84: ListenerState Cursor Retrieval (getLastCursor)', () => {
@@ -259,5 +261,89 @@ describe('Step 88: Graceful P2002 Duplicate Constraint Handling', () => {
     await expect(
       processIncomingPayment(samplePayment, DEFAULT_STREAM_NAME, mockPrisma),
     ).rejects.toThrow('Connection lost');
+  });
+});
+
+describe('Step 89: Exponential Backoff Reconnection Loop', () => {
+  it('should compute capped exponential backoff delays across attempts', () => {
+    expect(computeBackoffDelay(1, 1000, 10_000)).toBe(1000);
+    expect(computeBackoffDelay(2, 1000, 10_000)).toBe(2000);
+    expect(computeBackoffDelay(3, 1000, 10_000)).toBe(4000);
+    expect(computeBackoffDelay(4, 1000, 10_000)).toBe(8000);
+    expect(computeBackoffDelay(5, 1000, 10_000)).toBe(10_000); // capped
+  });
+
+  it('should reconnect with exponential backoff on SSE errors and stop cleanly', async () => {
+    vi.useFakeTimers();
+    try {
+      let onErrorCb: ((err: Error) => void) | null = null;
+      const unsubscribeMock = vi.fn();
+      const streamPaymentsMock = vi.fn(
+        (
+          _addr: string,
+          _cursor: string | undefined,
+          _onPayment: (p: NormalizedChainPayment) => Promise<void>,
+          onError: (err: Error) => void,
+        ) => {
+          onErrorCb = onError;
+          return unsubscribeMock;
+        },
+      );
+
+      const mockReader: IChainReader = {
+        driver: 'horizon',
+        streamPayments: streamPaymentsMock,
+        fetchRecentPayments: vi.fn().mockResolvedValue([]),
+      };
+
+      const mockPrisma = {
+        listenerState: {
+          findUnique: vi.fn().mockResolvedValue({ lastCursor: 'cursor-100' }),
+        },
+      } as unknown as typeof prisma;
+
+      const listener = new StellarPaymentListener({
+        chainReader: mockReader,
+        prismaClient: mockPrisma,
+        accountAddress: 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5',
+        baseReconnectDelayMs: 1000,
+        maxReconnectDelayMs: 10_000,
+      });
+
+      await listener.start();
+      expect(streamPaymentsMock).toHaveBeenCalledTimes(1);
+      expect(listener.getStatus()).toMatchObject({
+        status: 'streaming',
+        activeCursor: 'cursor-100',
+        reconnectAttempts: 0,
+      });
+
+      // Trigger first disconnect -> schedules 1000ms reconnect
+      onErrorCb?.(new Error('SSE stream dropped'));
+      expect(unsubscribeMock).toHaveBeenCalledTimes(1);
+      expect(listener.getStatus()).toMatchObject({
+        status: 'reconnecting',
+        reconnectAttempts: 1,
+        lastError: 'SSE stream dropped',
+      });
+
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(streamPaymentsMock).toHaveBeenCalledTimes(2);
+      expect(listener.getStatus().status).toBe('streaming');
+
+      // Trigger second disconnect -> schedules 2000ms reconnect
+      onErrorCb?.(new Error('SSE timeout'));
+      expect(listener.getStatus().reconnectAttempts).toBe(2);
+
+      await vi.advanceTimersByTimeAsync(1999);
+      expect(streamPaymentsMock).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(streamPaymentsMock).toHaveBeenCalledTimes(3);
+
+      listener.stop();
+      expect(listener.getStatus().status).toBe('stopped');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

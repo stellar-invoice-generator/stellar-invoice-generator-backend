@@ -21,11 +21,13 @@
  *   - Started by worker.ts and inspected by GET /health/listener in server.ts.
  */
 
+import { envConfig } from '../../config/env.js';
 import { prisma } from '../../config/prisma.js';
 import { InvoiceStatus } from '../../types/index.js';
 import { formatStellarAmount } from '../../utils/amount.util.js';
 import { logger } from '../../utils/logger.util.js';
-import { NormalizedChainPayment } from '../chainReader/chainReader.interface.js';
+import { getChainReader } from '../chainReader/index.js';
+import { IChainReader, NormalizedChainPayment } from '../chainReader/chainReader.interface.js';
 import { evaluatePayment } from '../matcher/matcher.service.js';
 import {
   MatcherEvaluationResult,
@@ -246,5 +248,190 @@ export async function processIncomingPayment(
       return { status: 'duplicate', skipped: true };
     }
     throw error;
+  }
+}
+
+export const DEFAULT_MAX_RECONNECT_DELAY_MS = 60_000;
+
+/**
+ * Step 89: Computes exponential backoff delay (in ms) capped at maxDelayMs.
+ * Attempt 1 -> baseDelayMs, Attempt 2 -> 2 * baseDelayMs, Attempt 3 -> 4 * baseDelayMs, etc.
+ */
+export function computeBackoffDelay(
+  attempt: number,
+  baseDelayMs: number = envConfig.LISTENER_RECONNECT_DELAY_MS,
+  maxDelayMs: number = DEFAULT_MAX_RECONNECT_DELAY_MS,
+): number {
+  const safeAttempt = Math.max(1, Math.trunc(attempt));
+  return Math.min(baseDelayMs * Math.pow(2, safeAttempt - 1), maxDelayMs);
+}
+
+export type ListenerStreamStatus = 'stopped' | 'streaming' | 'reconnecting';
+
+export interface ListenerHealthSnapshot {
+  status: ListenerStreamStatus;
+  streamName: string;
+  accountAddress: string;
+  activeCursor: string | null;
+  reconnectAttempts: number;
+  lastError: string | null;
+}
+
+export interface StellarPaymentListenerOptions {
+  chainReader?: IChainReader;
+  prismaClient?: typeof prisma;
+  accountAddress?: string;
+  streamName?: string;
+  baseReconnectDelayMs?: number;
+  maxReconnectDelayMs?: number;
+}
+
+/**
+ * Step 89: Persistent Stellar payment listener orchestrator with exponential
+ * backoff reconnection on SSE stream disconnects.
+ */
+export class StellarPaymentListener {
+  private readonly chainReader: IChainReader;
+  private readonly client: typeof prisma;
+  private readonly accountAddress: string;
+  private readonly streamName: string;
+  private readonly baseReconnectDelayMs: number;
+  private readonly maxReconnectDelayMs: number;
+
+  private unsubscribe: (() => void) | null = null;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private isRunning = false;
+  private status: ListenerStreamStatus = 'stopped';
+  private activeCursor: string | null = null;
+  private reconnectAttempts = 0;
+  private lastError: string | null = null;
+
+  constructor(options: StellarPaymentListenerOptions = {}) {
+    this.chainReader = options.chainReader ?? getChainReader();
+    this.client = options.prismaClient ?? prisma;
+    this.accountAddress = options.accountAddress ?? envConfig.PLATFORM_WALLET_PUBLIC_ADDRESS;
+    this.streamName = options.streamName ?? DEFAULT_STREAM_NAME;
+    this.baseReconnectDelayMs =
+      options.baseReconnectDelayMs ?? envConfig.LISTENER_RECONNECT_DELAY_MS;
+    this.maxReconnectDelayMs =
+      options.maxReconnectDelayMs ?? DEFAULT_MAX_RECONNECT_DELAY_MS;
+  }
+
+  async start(): Promise<void> {
+    if (this.isRunning) {
+      return;
+    }
+    this.isRunning = true;
+    this.reconnectAttempts = 0;
+    await this.connectStream();
+  }
+
+  private async connectStream(): Promise<void> {
+    if (!this.isRunning) {
+      return;
+    }
+
+    const savedCursor = await getLastCursor(this.streamName, this.client);
+    if (savedCursor) {
+      this.activeCursor = savedCursor;
+    }
+
+    this.status = 'streaming';
+    logger.info(
+      {
+        streamName: this.streamName,
+        accountAddress: this.accountAddress,
+        cursor: this.activeCursor ?? 'now',
+      },
+      'Starting Stellar payment stream listener',
+    );
+
+    this.unsubscribe = this.chainReader.streamPayments(
+      this.accountAddress,
+      this.activeCursor ?? undefined,
+      async (payment) => {
+        await processIncomingPayment(payment, this.streamName, this.client);
+        this.reconnectAttempts = 0;
+        this.lastError = null;
+        if (payment.pagingToken) {
+          this.activeCursor = payment.pagingToken;
+        }
+      },
+      (error) => {
+        this.handleStreamDisconnect(error);
+      },
+    );
+  }
+
+  private handleStreamDisconnect(error: Error): void {
+    if (!this.isRunning) {
+      return;
+    }
+
+    if (this.unsubscribe) {
+      this.unsubscribe();
+      this.unsubscribe = null;
+    }
+
+    // Avoid scheduling duplicate reconnect timers
+    if (this.reconnectTimer) {
+      return;
+    }
+
+    this.reconnectAttempts += 1;
+    this.status = 'reconnecting';
+    this.lastError = error.message;
+
+    const delayMs = computeBackoffDelay(
+      this.reconnectAttempts,
+      this.baseReconnectDelayMs,
+      this.maxReconnectDelayMs,
+    );
+
+    logger.warn(
+      {
+        streamName: this.streamName,
+        attempt: this.reconnectAttempts,
+        delayMs,
+        error: error.message,
+      },
+      'Stellar payment stream disconnected; scheduling exponential backoff reconnect',
+    );
+
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      this.connectStream().catch((err: unknown) => {
+        const reconnectErr = err instanceof Error ? err : new Error(String(err));
+        this.handleStreamDisconnect(reconnectErr);
+      });
+    }, delayMs);
+  }
+
+  stop(): void {
+    this.isRunning = false;
+    this.status = 'stopped';
+
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+
+    if (this.unsubscribe) {
+      this.unsubscribe();
+      this.unsubscribe = null;
+    }
+
+    logger.info({ streamName: this.streamName }, 'Stellar payment listener stopped');
+  }
+
+  getStatus(): ListenerHealthSnapshot {
+    return {
+      status: this.status,
+      streamName: this.streamName,
+      accountAddress: this.accountAddress,
+      activeCursor: this.activeCursor,
+      reconnectAttempts: this.reconnectAttempts,
+      lastError: this.lastError,
+    };
   }
 }

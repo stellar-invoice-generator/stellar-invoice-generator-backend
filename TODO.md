@@ -112,7 +112,7 @@ For the complete granular breakdown, see [100_step_implementation_plan.md](file:
 - [x] **Step 86**: Wire incoming payment stream to `MatcherService.evaluate(invoice, payment)`.
 - [x] **Step 87**: Construct atomic database transaction: insert `Payment`, update `Invoice`, and update `ListenerState.lastCursor`.
 - [x] **Step 88**: Handle duplicate insertion constraint errors (`P2002`) gracefully without crashing the listener stream.
-- [ ] **Step 89**: Implement reconnection backoff loop with exponential delays on SSE disconnects.
+- [x] **Step 89**: Implement reconnection backoff loop with exponential delays on SSE disconnects.
 - [ ] **Step 90**: Implement health endpoint `GET /health/listener` in `src/server.ts` reporting active cursor and stream status.
 
 ### Stage 10: Fallback Reconciler & Background Jobs (Steps 91–96)
