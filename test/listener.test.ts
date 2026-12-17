@@ -10,6 +10,7 @@ import {
   isPaymentAlreadyProcessed,
   evaluateIncomingPayment,
   processIncomingPayment,
+  isPrismaUniqueConstraintError,
 } from '../src/stellar/listener/listener.service.js';
 import { NormalizedChainPayment } from '../src/stellar/chainReader/chainReader.interface.js';
 import { prisma } from '../src/config/prisma.js';
@@ -206,5 +207,57 @@ describe('Step 87: Atomic Database Settlement Transaction', () => {
     expect(outcome).toEqual({ status: 'duplicate', skipped: true });
     expect(transactionSpy).not.toHaveBeenCalled();
     expect(listenerUpsert).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('Step 88: Graceful P2002 Duplicate Constraint Handling', () => {
+  const samplePayment: NormalizedChainPayment = {
+    txHash: 'd'.repeat(64),
+    operationIndex: 0,
+    senderAddress: 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN',
+    destinationAddress: 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5',
+    amount: '25.0000000',
+    assetCode: 'XLM',
+    assetIssuer: null,
+    memo: 'INV-RACE01',
+    memoType: 'text',
+    ledger: '500300',
+    timestamp: new Date('2026-12-17T15:10:00Z'),
+    pagingToken: '101010101',
+  };
+
+  it('should detect P2002 unique constraint errors and return duplicate without crashing', async () => {
+    const p2002Error = Object.assign(new Error('Unique constraint failed'), { code: 'P2002' });
+    expect(isPrismaUniqueConstraintError(p2002Error)).toBe(true);
+    expect(isPrismaUniqueConstraintError(new Error('Other error'))).toBe(false);
+
+    const listenerUpsert = vi.fn().mockResolvedValue({});
+    const mockPrisma = {
+      payment: { findUnique: vi.fn().mockResolvedValue(null) },
+      listenerState: { upsert: listenerUpsert },
+      $transaction: vi.fn().mockRejectedValue(p2002Error),
+    } as unknown as typeof prisma;
+
+    const outcome = await processIncomingPayment(samplePayment, DEFAULT_STREAM_NAME, mockPrisma);
+
+    expect(outcome).toEqual({ status: 'duplicate', skipped: true });
+    expect(listenerUpsert).toHaveBeenCalledWith({
+      where: { streamName: DEFAULT_STREAM_NAME },
+      update: { lastCursor: '101010101' },
+      create: { streamName: DEFAULT_STREAM_NAME, lastCursor: '101010101' },
+    });
+  });
+
+  it('should rethrow non-P2002 database errors', async () => {
+    const dbDownError = Object.assign(new Error('Connection lost'), { code: 'P1001' });
+    const mockPrisma = {
+      payment: { findUnique: vi.fn().mockResolvedValue(null) },
+      listenerState: { upsert: vi.fn() },
+      $transaction: vi.fn().mockRejectedValue(dbDownError),
+    } as unknown as typeof prisma;
+
+    await expect(
+      processIncomingPayment(samplePayment, DEFAULT_STREAM_NAME, mockPrisma),
+    ).rejects.toThrow('Connection lost');
   });
 });

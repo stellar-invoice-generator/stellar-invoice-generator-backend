@@ -138,9 +138,35 @@ export interface ProcessPaymentOutcome {
 }
 
 /**
- * Step 87: Atomically persists an incoming payment, updates the matched Invoice
+ * Checks whether an error is a Prisma unique constraint violation (P2002).
+ */
+export function isPrismaUniqueConstraintError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') {
+    return false;
+  }
+  return (error as { code?: string }).code === 'P2002';
+}
+
+async function advanceStreamCursor(
+  streamName: string,
+  pagingToken: string,
+  client: Pick<typeof prisma, 'listenerState'>,
+): Promise<void> {
+  if (!pagingToken) {
+    return;
+  }
+  await client.listenerState.upsert({
+    where: { streamName },
+    update: { lastCursor: pagingToken },
+    create: { streamName, lastCursor: pagingToken },
+  });
+}
+
+/**
+ * Step 87 & 88: Atomically persists an incoming payment, updates the matched Invoice
  * (amountPaid, status, paidDate), and advances ListenerState.lastCursor inside
- * a single Prisma database transaction.
+ * a single Prisma database transaction. Gracefully handles P2002 duplicate constraint
+ * races without crashing the stream.
  */
 export async function processIncomingPayment(
   payment: NormalizedChainPayment,
@@ -154,68 +180,71 @@ export async function processIncomingPayment(
     client,
   );
   if (alreadyProcessed) {
-    if (payment.pagingToken) {
-      await client.listenerState.upsert({
-        where: { streamName },
-        update: { lastCursor: payment.pagingToken },
-        create: { streamName, lastCursor: payment.pagingToken },
-      });
-    }
+    await advanceStreamCursor(streamName, payment.pagingToken, client);
     return { status: 'duplicate', skipped: true };
   }
 
-  return client.$transaction(async (tx) => {
-    const evaluation = await evaluateIncomingPayment(payment, tx);
+  try {
+    return await client.$transaction(async (tx) => {
+      const evaluation = await evaluateIncomingPayment(payment, tx);
 
-    await tx.payment.create({
-      data: {
-        invoiceId: evaluation.invoiceId ?? null,
-        txHash: payment.txHash,
-        operationIndex: payment.operationIndex,
-        senderAddress: payment.senderAddress,
-        amount: payment.amount,
-        assetCode: payment.assetCode,
-        assetIssuer: payment.assetIssuer ?? null,
-        memoReceived: payment.memo ?? null,
-        matchResult: evaluation.matchResult,
-        ledger: BigInt(payment.ledger),
-        timestamp: payment.timestamp,
-      },
-    });
-
-    // Only mutate Invoice when matcher produced an updated total/status (e.g. skips CANCELLED)
-    if (
-      evaluation.invoiceId &&
-      evaluation.newInvoiceStatus &&
-      evaluation.newTotalPaid !== undefined
-    ) {
-      await tx.invoice.update({
-        where: { id: evaluation.invoiceId },
+      await tx.payment.create({
         data: {
-          amountPaid: evaluation.newTotalPaid,
-          status: evaluation.newInvoiceStatus,
-          ...(evaluation.paidDate ? { paidDate: evaluation.paidDate } : {}),
+          invoiceId: evaluation.invoiceId ?? null,
+          txHash: payment.txHash,
+          operationIndex: payment.operationIndex,
+          senderAddress: payment.senderAddress,
+          amount: payment.amount,
+          assetCode: payment.assetCode,
+          assetIssuer: payment.assetIssuer ?? null,
+          memoReceived: payment.memo ?? null,
+          matchResult: evaluation.matchResult,
+          ledger: BigInt(payment.ledger),
+          timestamp: payment.timestamp,
         },
       });
-    }
 
-    await tx.listenerState.upsert({
-      where: { streamName },
-      update: { lastCursor: payment.pagingToken },
-      create: { streamName, lastCursor: payment.pagingToken },
+      // Only mutate Invoice when matcher produced an updated total/status (e.g. skips CANCELLED)
+      if (
+        evaluation.invoiceId &&
+        evaluation.newInvoiceStatus &&
+        evaluation.newTotalPaid !== undefined
+      ) {
+        await tx.invoice.update({
+          where: { id: evaluation.invoiceId },
+          data: {
+            amountPaid: evaluation.newTotalPaid,
+            status: evaluation.newInvoiceStatus,
+            ...(evaluation.paidDate ? { paidDate: evaluation.paidDate } : {}),
+          },
+        });
+      }
+
+      await advanceStreamCursor(streamName, payment.pagingToken, tx);
+
+      logger.info(
+        {
+          txHash: payment.txHash,
+          operationIndex: payment.operationIndex,
+          matchResult: evaluation.matchResult,
+          invoiceId: evaluation.invoiceId,
+          newStatus: evaluation.newInvoiceStatus,
+        },
+        'Settled incoming Stellar payment atomically',
+      );
+
+      return { status: 'settled', skipped: false, evaluation };
     });
-
-    logger.info(
-      {
-        txHash: payment.txHash,
-        operationIndex: payment.operationIndex,
-        matchResult: evaluation.matchResult,
-        invoiceId: evaluation.invoiceId,
-        newStatus: evaluation.newInvoiceStatus,
-      },
-      'Settled incoming Stellar payment atomically',
-    );
-
-    return { status: 'settled', skipped: false, evaluation };
-  });
+  } catch (error) {
+    // Step 88: Gracefully swallow P2002 race condition without crashing listener stream
+    if (isPrismaUniqueConstraintError(error)) {
+      logger.warn(
+        { txHash: payment.txHash, operationIndex: payment.operationIndex },
+        'Duplicate payment insertion (P2002) caught safely; skipping',
+      );
+      await advanceStreamCursor(streamName, payment.pagingToken, client);
+      return { status: 'duplicate', skipped: true };
+    }
+    throw error;
+  }
 }
