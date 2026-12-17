@@ -22,10 +22,13 @@
 import { Horizon } from '@stellar/stellar-sdk';
 import { envConfig } from '../../config/env.js';
 import { formatStellarAmount, toDecimal } from '../../utils/amount.util.js';
+import { logger } from '../../utils/logger.util.js';
 import {
   IChainReader,
   NormalizedChainPayment,
 } from './chainReader.interface.js';
+
+export const MAX_TX_MEMO_CACHE_SIZE = 500;
 
 export const SUPPORTED_PAYMENT_OP_TYPES = new Set([
   'payment',
@@ -120,12 +123,96 @@ export function extractLedgerSequence(record: HorizonPaymentOperationLike): stri
   return '0';
 }
 
+export interface ExtractedMemoInfo {
+  memo: string | null;
+  memoType: string | null;
+  ledger?: string;
+}
+
+/**
+ * Step 79: Extracts normalized memo and memoType from a Horizon transaction object.
+ * Converts memo_type === 'none' or missing memos cleanly to null.
+ */
+export function extractTransactionMemo(
+  tx?: HorizonTransactionLike | null,
+): ExtractedMemoInfo {
+  if (!tx) {
+    return { memo: null, memoType: null };
+  }
+
+  const rawMemoType = tx.memo_type ? String(tx.memo_type).toLowerCase() : null;
+  const ledger =
+    tx.ledger_attr !== undefined
+      ? String(tx.ledger_attr)
+      : tx.ledger !== undefined
+        ? String(tx.ledger)
+        : undefined;
+
+  if (!rawMemoType || rawMemoType === 'none' || tx.memo === undefined || tx.memo === null) {
+    return { memo: null, memoType: rawMemoType === 'none' ? 'none' : rawMemoType, ledger };
+  }
+
+  const trimmedMemo = String(tx.memo).trim();
+  return {
+    memo: trimmedMemo === '' ? null : trimmedMemo,
+    memoType: rawMemoType,
+    ledger,
+  };
+}
+
+/**
+ * Step 79: Resolves the parent transaction memo for a Horizon payment operation,
+ * using embedded `transaction_attr` when joined or caching by `transaction_hash`
+ * to avoid duplicate Horizon lookups on multi-operation transactions.
+ */
+export async function resolveTransactionMemo(
+  record: HorizonPaymentOperationLike,
+  server?: Pick<Horizon.Server, 'transactions'>,
+  txCache: Map<string, ExtractedMemoInfo> = new Map(),
+): Promise<ExtractedMemoInfo> {
+  if (record.transaction_attr) {
+    const info = extractTransactionMemo(record.transaction_attr);
+    txCache.set(record.transaction_hash, info);
+    return info;
+  }
+
+  const cached = txCache.get(record.transaction_hash);
+  if (cached) {
+    return cached;
+  }
+
+  let tx: HorizonTransactionLike | null = null;
+  try {
+    if (typeof record.transaction === 'function') {
+      tx = await record.transaction();
+    } else if (server) {
+      tx = (await server.transactions().transaction(record.transaction_hash).call()) as unknown as HorizonTransactionLike;
+    }
+  } catch (err) {
+    logger.warn(
+      { err, txHash: record.transaction_hash },
+      'Failed to fetch parent transaction for memo extraction',
+    );
+  }
+
+  const extracted = extractTransactionMemo(tx);
+  if (txCache.size >= MAX_TX_MEMO_CACHE_SIZE) {
+    const oldestKey = txCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      txCache.delete(oldestKey);
+    }
+  }
+  txCache.set(record.transaction_hash, extracted);
+
+  return extracted;
+}
+
 /**
  * Step 78: Normalizes a raw Horizon payment operation into a NormalizedChainPayment.
  */
 export function normalizeHorizonPayment(
   record: HorizonPaymentOperationLike,
-  memoInfo?: { memo: string | null; memoType: string | null },
+  memoInfo?: ExtractedMemoInfo,
 ): NormalizedChainPayment {
   const isNative = record.asset_type === 'native';
   const assetCode = isNative ? 'XLM' : (record.asset_code ?? '').trim().toUpperCase();
@@ -141,7 +228,7 @@ export function normalizeHorizonPayment(
     assetIssuer,
     memo: memoInfo ? memoInfo.memo : null,
     memoType: memoInfo ? memoInfo.memoType : null,
-    ledger: extractLedgerSequence(record),
+    ledger: memoInfo?.ledger ?? extractLedgerSequence(record),
     timestamp: new Date(record.created_at),
     pagingToken: record.paging_token,
   };
