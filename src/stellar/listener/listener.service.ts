@@ -24,6 +24,7 @@
 import { prisma } from '../../config/prisma.js';
 import { InvoiceStatus } from '../../types/index.js';
 import { formatStellarAmount } from '../../utils/amount.util.js';
+import { logger } from '../../utils/logger.util.js';
 import { NormalizedChainPayment } from '../chainReader/chainReader.interface.js';
 import { evaluatePayment } from '../matcher/matcher.service.js';
 import {
@@ -128,4 +129,93 @@ export async function evaluateIncomingPayment(
   };
 
   return evaluatePayment(candidate, matcherInput);
+}
+
+export interface ProcessPaymentOutcome {
+  status: 'settled' | 'duplicate';
+  skipped: boolean;
+  evaluation?: MatcherEvaluationResult;
+}
+
+/**
+ * Step 87: Atomically persists an incoming payment, updates the matched Invoice
+ * (amountPaid, status, paidDate), and advances ListenerState.lastCursor inside
+ * a single Prisma database transaction.
+ */
+export async function processIncomingPayment(
+  payment: NormalizedChainPayment,
+  streamName: string = DEFAULT_STREAM_NAME,
+  client: typeof prisma = prisma,
+): Promise<ProcessPaymentOutcome> {
+  // Fast pre-check before opening a transaction
+  const alreadyProcessed = await isPaymentAlreadyProcessed(
+    payment.txHash,
+    payment.operationIndex,
+    client,
+  );
+  if (alreadyProcessed) {
+    if (payment.pagingToken) {
+      await client.listenerState.upsert({
+        where: { streamName },
+        update: { lastCursor: payment.pagingToken },
+        create: { streamName, lastCursor: payment.pagingToken },
+      });
+    }
+    return { status: 'duplicate', skipped: true };
+  }
+
+  return client.$transaction(async (tx) => {
+    const evaluation = await evaluateIncomingPayment(payment, tx);
+
+    await tx.payment.create({
+      data: {
+        invoiceId: evaluation.invoiceId ?? null,
+        txHash: payment.txHash,
+        operationIndex: payment.operationIndex,
+        senderAddress: payment.senderAddress,
+        amount: payment.amount,
+        assetCode: payment.assetCode,
+        assetIssuer: payment.assetIssuer ?? null,
+        memoReceived: payment.memo ?? null,
+        matchResult: evaluation.matchResult,
+        ledger: BigInt(payment.ledger),
+        timestamp: payment.timestamp,
+      },
+    });
+
+    // Only mutate Invoice when matcher produced an updated total/status (e.g. skips CANCELLED)
+    if (
+      evaluation.invoiceId &&
+      evaluation.newInvoiceStatus &&
+      evaluation.newTotalPaid !== undefined
+    ) {
+      await tx.invoice.update({
+        where: { id: evaluation.invoiceId },
+        data: {
+          amountPaid: evaluation.newTotalPaid,
+          status: evaluation.newInvoiceStatus,
+          ...(evaluation.paidDate ? { paidDate: evaluation.paidDate } : {}),
+        },
+      });
+    }
+
+    await tx.listenerState.upsert({
+      where: { streamName },
+      update: { lastCursor: payment.pagingToken },
+      create: { streamName, lastCursor: payment.pagingToken },
+    });
+
+    logger.info(
+      {
+        txHash: payment.txHash,
+        operationIndex: payment.operationIndex,
+        matchResult: evaluation.matchResult,
+        invoiceId: evaluation.invoiceId,
+        newStatus: evaluation.newInvoiceStatus,
+      },
+      'Settled incoming Stellar payment atomically',
+    );
+
+    return { status: 'settled', skipped: false, evaluation };
+  });
 }

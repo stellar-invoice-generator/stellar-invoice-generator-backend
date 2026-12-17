@@ -9,6 +9,7 @@ import {
   getLastCursor,
   isPaymentAlreadyProcessed,
   evaluateIncomingPayment,
+  processIncomingPayment,
 } from '../src/stellar/listener/listener.service.js';
 import { NormalizedChainPayment } from '../src/stellar/chainReader/chainReader.interface.js';
 import { prisma } from '../src/config/prisma.js';
@@ -111,5 +112,99 @@ describe('Step 86: Wire Incoming Payment Stream to MatcherService', () => {
 
     expect(findUnique).not.toHaveBeenCalled();
     expect(evaluation.matchResult).toBe('NO_MEMO');
+  });
+});
+
+describe('Step 87: Atomic Database Settlement Transaction', () => {
+  const samplePayment: NormalizedChainPayment = {
+    txHash: 'c'.repeat(64),
+    operationIndex: 1,
+    senderAddress: 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN',
+    destinationAddress: 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5',
+    amount: '100.0000000',
+    assetCode: 'XLM',
+    assetIssuer: null,
+    memo: 'INV-8F3K2A',
+    memoType: 'text',
+    ledger: '500200',
+    timestamp: new Date('2026-12-17T15:05:00Z'),
+    pagingToken: '999999999',
+  };
+
+  it('should insert Payment, update Invoice to PAID, and upsert ListenerState inside $transaction', async () => {
+    const paymentCreate = vi.fn().mockResolvedValue({ id: 'pay-1' });
+    const invoiceUpdate = vi.fn().mockResolvedValue({ id: 'inv-1', status: 'PAID' });
+    const listenerUpsert = vi.fn().mockResolvedValue({ streamName: DEFAULT_STREAM_NAME });
+
+    const txClient = {
+      invoice: {
+        findUnique: vi.fn().mockResolvedValue({
+          id: 'inv-1',
+          reference: 'INV-8F3K2A',
+          amount: '100.0000000',
+          amountPaid: '0.0000000',
+          assetCode: 'XLM',
+          assetIssuer: null,
+          status: 'PENDING',
+          dueDate: new Date('2027-01-01T00:00:00Z'),
+        }),
+        update: invoiceUpdate,
+      },
+      payment: { create: paymentCreate },
+      listenerState: { upsert: listenerUpsert },
+    };
+
+    const mockPrisma = {
+      payment: { findUnique: vi.fn().mockResolvedValue(null) },
+      listenerState: { upsert: listenerUpsert },
+      $transaction: vi.fn(async (cb: (tx: typeof txClient) => Promise<unknown>) => cb(txClient)),
+    } as unknown as typeof prisma;
+
+    const outcome = await processIncomingPayment(samplePayment, DEFAULT_STREAM_NAME, mockPrisma);
+
+    expect(outcome.status).toBe('settled');
+    expect(outcome.skipped).toBe(false);
+    expect(outcome.evaluation?.matchResult).toBe('MATCHED');
+
+    expect(paymentCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        invoiceId: 'inv-1',
+        txHash: samplePayment.txHash,
+        operationIndex: 1,
+        matchResult: 'MATCHED',
+        ledger: 500200n,
+      }),
+    });
+
+    expect(invoiceUpdate).toHaveBeenCalledWith({
+      where: { id: 'inv-1' },
+      data: expect.objectContaining({
+        amountPaid: '100.0000000',
+        status: 'PAID',
+        paidDate: samplePayment.timestamp,
+      }),
+    });
+
+    expect(listenerUpsert).toHaveBeenCalledWith({
+      where: { streamName: DEFAULT_STREAM_NAME },
+      update: { lastCursor: '999999999' },
+      create: { streamName: DEFAULT_STREAM_NAME, lastCursor: '999999999' },
+    });
+  });
+
+  it('should skip transaction when pre-check finds duplicate payment', async () => {
+    const listenerUpsert = vi.fn().mockResolvedValue({});
+    const transactionSpy = vi.fn();
+    const mockPrisma = {
+      payment: { findUnique: vi.fn().mockResolvedValue({ id: 'existing-pay' }) },
+      listenerState: { upsert: listenerUpsert },
+      $transaction: transactionSpy,
+    } as unknown as typeof prisma;
+
+    const outcome = await processIncomingPayment(samplePayment, DEFAULT_STREAM_NAME, mockPrisma);
+
+    expect(outcome).toEqual({ status: 'duplicate', skipped: true });
+    expect(transactionSpy).not.toHaveBeenCalled();
+    expect(listenerUpsert).toHaveBeenCalledTimes(1);
   });
 });
