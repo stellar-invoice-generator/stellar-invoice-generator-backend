@@ -22,6 +22,15 @@
  */
 
 import { prisma } from '../../config/prisma.js';
+import { InvoiceStatus } from '../../types/index.js';
+import { formatStellarAmount } from '../../utils/amount.util.js';
+import { NormalizedChainPayment } from '../chainReader/chainReader.interface.js';
+import { evaluatePayment } from '../matcher/matcher.service.js';
+import {
+  MatcherEvaluationResult,
+  MatcherInvoiceCandidate,
+  MatcherPaymentInput,
+} from '../matcher/matcher.types.js';
 
 export const DEFAULT_STREAM_NAME = 'horizon_payments_stream';
 
@@ -65,4 +74,58 @@ export async function isPaymentAlreadyProcessed(
   });
 
   return Boolean(existing);
+}
+
+/**
+ * Step 86: Resolves the candidate Invoice by memo reference (if present) and wires
+ * the normalized on-chain payment into the pure MatcherService evaluatePayment().
+ */
+export async function evaluateIncomingPayment(
+  payment: NormalizedChainPayment,
+  client: Pick<typeof prisma, 'invoice'> = prisma,
+): Promise<MatcherEvaluationResult> {
+  const normalizedMemo = payment.memo?.trim() ?? '';
+  let candidate: MatcherInvoiceCandidate | null = null;
+
+  if (normalizedMemo !== '') {
+    const invoiceRecord = await client.invoice.findUnique({
+      where: { reference: normalizedMemo.toUpperCase() },
+      select: {
+        id: true,
+        reference: true,
+        amount: true,
+        amountPaid: true,
+        assetCode: true,
+        assetIssuer: true,
+        status: true,
+        dueDate: true,
+      },
+    });
+
+    if (invoiceRecord) {
+      candidate = {
+        id: invoiceRecord.id,
+        reference: invoiceRecord.reference,
+        amount: formatStellarAmount(invoiceRecord.amount.toString()),
+        amountPaid: formatStellarAmount(invoiceRecord.amountPaid.toString()),
+        assetCode: invoiceRecord.assetCode,
+        assetIssuer: invoiceRecord.assetIssuer,
+        status: invoiceRecord.status as InvoiceStatus,
+        dueDate: invoiceRecord.dueDate,
+      };
+    }
+  }
+
+  const matcherInput: MatcherPaymentInput = {
+    txHash: payment.txHash,
+    operationIndex: payment.operationIndex,
+    senderAddress: payment.senderAddress,
+    amount: payment.amount,
+    assetCode: payment.assetCode,
+    assetIssuer: payment.assetIssuer ?? null,
+    memoReceived: payment.memo ?? null,
+    timestamp: payment.timestamp,
+  };
+
+  return evaluatePayment(candidate, matcherInput);
 }
