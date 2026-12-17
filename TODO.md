@@ -107,7 +107,7 @@ For the complete granular breakdown, see [100_step_implementation_plan.md](file:
 - [x] **Step 83**: Add unit test mocks in `test/chainReader.test.ts` validating transaction memo and operation index normalization.
 
 ### Stage 9: Streaming Listener & Atomic Settlement (Steps 84–90)
-- [ ] **Step 84**: Implement cursor retrieval `getLastCursor(streamName)` from `ListenerState` in `src/stellar/listener/listener.service.ts`.
+- [x] **Step 84**: Implement cursor retrieval `getLastCursor(streamName)` from `ListenerState` in `src/stellar/listener/listener.service.ts`.
 - [ ] **Step 85**: Implement idempotency check querying `Payment` by `(txHash, operationIndex)`.
 - [ ] **Step 86**: Wire incoming payment stream to `MatcherService.evaluate(invoice, payment)`.
 - [ ] **Step 87**: Construct atomic database transaction: insert `Payment`, update `Invoice`, and update `ListenerState.lastCursor`.
