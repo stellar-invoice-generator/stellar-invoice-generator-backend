@@ -99,7 +99,7 @@ For the complete granular breakdown, see [100_step_implementation_plan.md](file:
 ### Stage 8: ChainReader Interface & Horizon SSE Driver (Steps 76–83)
 - [x] **Step 76**: Define `NormalizedChainPayment` and `IChainReader` interface in `src/stellar/chainReader/chainReader.interface.ts`.
 - [x] **Step 77**: Initialize `@stellar/stellar-sdk` `Horizon.Server` in `src/stellar/chainReader/horizonReader.ts`.
-- [ ] **Step 78**: Implement payment extraction logic normalizing Horizon payment operations to `NormalizedChainPayment`.
+- [x] **Step 78**: Implement payment extraction logic normalizing Horizon payment operations to `NormalizedChainPayment`.
 - [ ] **Step 79**: Implement transaction memo extraction handling multi-operation transactions in `horizonReader.ts`.
 - [ ] **Step 80**: Implement `streamPayments(accountAddress, cursor, onPayment, onError)` using Horizon SSE stream.
 - [ ] **Step 81**: Implement `fetchRecentPayments(accountAddress, limit)` in `horizonReader.ts` for reconciliation queries.

@@ -21,10 +21,131 @@
 
 import { Horizon } from '@stellar/stellar-sdk';
 import { envConfig } from '../../config/env.js';
+import { formatStellarAmount, toDecimal } from '../../utils/amount.util.js';
 import {
   IChainReader,
   NormalizedChainPayment,
 } from './chainReader.interface.js';
+
+export const SUPPORTED_PAYMENT_OP_TYPES = new Set([
+  'payment',
+  'path_payment_strict_receive',
+  'path_payment_strict_send',
+]);
+
+export interface HorizonTransactionLike {
+  hash?: string;
+  ledger_attr?: number | string;
+  ledger?: number | string;
+  memo?: string;
+  memo_type?: string;
+}
+
+export interface HorizonPaymentOperationLike {
+  id?: string;
+  type: string;
+  paging_token: string;
+  transaction_hash: string;
+  transaction_successful?: boolean;
+  created_at: string;
+  from: string;
+  to: string;
+  amount: string;
+  asset_type: string;
+  asset_code?: string;
+  asset_issuer?: string;
+  operation_index?: number;
+  ledger?: number | string;
+  transaction_attr?: HorizonTransactionLike;
+  transaction?: () => Promise<HorizonTransactionLike>;
+}
+
+/**
+ * Checks whether a Horizon operation record is a supported payment operation
+ * from a successful transaction.
+ */
+export function isSupportedPaymentOperation(record: HorizonPaymentOperationLike): boolean {
+  if (!record || !SUPPORTED_PAYMENT_OP_TYPES.has(record.type)) {
+    return false;
+  }
+  if (record.transaction_successful === false) {
+    return false;
+  }
+  return Boolean(record.transaction_hash && record.from && record.to && record.amount);
+}
+
+/**
+ * Extracts a deterministic 0-based operation index from an explicit field or Horizon TOID paging_token.
+ * Horizon TOID encodes `(ledger << 32) | (txOrder << 12) | opOrder` where opOrder is 1-based.
+ */
+export function extractOperationIndex(record: HorizonPaymentOperationLike): number {
+  if (typeof record.operation_index === 'number' && record.operation_index >= 0) {
+    return record.operation_index;
+  }
+
+  const token = record.paging_token || record.id || '';
+  if (/^\d+$/.test(token)) {
+    try {
+      const toid = BigInt(token);
+      const opOrder = Number(toid & 0xfffn);
+      return opOrder > 0 ? opOrder - 1 : 0;
+    } catch {
+      return 0;
+    }
+  }
+
+  return 0;
+}
+
+/**
+ * Extracts the ledger sequence number from the record, transaction_attr, or TOID paging_token.
+ */
+export function extractLedgerSequence(record: HorizonPaymentOperationLike): string {
+  if (record.ledger !== undefined) {
+    return String(record.ledger);
+  }
+  if (record.transaction_attr?.ledger_attr !== undefined) {
+    return String(record.transaction_attr.ledger_attr);
+  }
+  if (record.transaction_attr?.ledger !== undefined) {
+    return String(record.transaction_attr.ledger);
+  }
+  if (/^\d+$/.test(record.paging_token || '')) {
+    try {
+      return String(BigInt(record.paging_token) >> 32n);
+    } catch {
+      return '0';
+    }
+  }
+  return '0';
+}
+
+/**
+ * Step 78: Normalizes a raw Horizon payment operation into a NormalizedChainPayment.
+ */
+export function normalizeHorizonPayment(
+  record: HorizonPaymentOperationLike,
+  memoInfo?: { memo: string | null; memoType: string | null },
+): NormalizedChainPayment {
+  const isNative = record.asset_type === 'native';
+  const assetCode = isNative ? 'XLM' : (record.asset_code ?? '').trim().toUpperCase();
+  const assetIssuer = isNative ? null : (record.asset_issuer ?? null);
+
+  return {
+    txHash: record.transaction_hash,
+    operationIndex: extractOperationIndex(record),
+    senderAddress: record.from,
+    destinationAddress: record.to,
+    amount: formatStellarAmount(toDecimal(record.amount)),
+    assetCode,
+    assetIssuer,
+    memo: memoInfo ? memoInfo.memo : null,
+    memoType: memoInfo ? memoInfo.memoType : null,
+    ledger: extractLedgerSequence(record),
+    timestamp: new Date(record.created_at),
+    pagingToken: record.paging_token,
+  };
+}
 
 /**
  * Step 77: Instantiates a configured @stellar/stellar-sdk Horizon.Server client.
