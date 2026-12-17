@@ -3,7 +3,9 @@
  * @summary Unit and HTTP integration tests for StellarPaymentListener, atomic settlement, and /health/listener.
  */
 
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import {
   DEFAULT_STREAM_NAME,
   getLastCursor,
@@ -13,8 +15,10 @@ import {
   isPrismaUniqueConstraintError,
   computeBackoffDelay,
   StellarPaymentListener,
+  getListenerHealthStatus,
 } from '../src/stellar/listener/listener.service.js';
 import { IChainReader, NormalizedChainPayment } from '../src/stellar/chainReader/chainReader.interface.js';
+import { createApp } from '../src/server.js';
 import { prisma } from '../src/config/prisma.js';
 
 describe('Step 84: ListenerState Cursor Retrieval (getLastCursor)', () => {
@@ -345,5 +349,66 @@ describe('Step 89: Exponential Backoff Reconnection Loop', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('Step 90: GET /health/listener Endpoint', () => {
+  let server: http.Server;
+  let baseUrl: string;
+
+  const updatedAt = new Date('2026-12-17T15:30:00Z');
+  const mockPrisma = {
+    listenerState: {
+      findUnique: vi.fn().mockResolvedValue({
+        lastCursor: '555666777',
+        updatedAt,
+      }),
+    },
+  } as unknown as typeof prisma;
+
+  beforeAll(async () => {
+    const app = createApp({
+      getListenerHealth: () => getListenerHealthStatus(DEFAULT_STREAM_NAME, mockPrisma) as unknown as Promise<Record<string, unknown>>,
+    });
+
+    await new Promise<void>((resolve) => {
+      server = app.listen(0, '127.0.0.1', () => {
+        const addr = server.address() as AddressInfo;
+        baseUrl = `http://127.0.0.1:${addr.port}`;
+        resolve();
+      });
+    });
+  });
+
+  afterAll(async () => {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  it('should report active cursor and stream status on GET /health/listener', async () => {
+    const res = await fetch(`${baseUrl}/health/listener`);
+    expect(res.status).toBe(200);
+
+    const json = (await res.json()) as Record<string, unknown>;
+    expect(json).toMatchObject({
+      status: 'active',
+      streamName: DEFAULT_STREAM_NAME,
+      lastCursor: '555666777',
+      updatedAt: updatedAt.toISOString(),
+    });
+  });
+
+  it('should report idle when no cursor exists and degraded if DB query fails', async () => {
+    const idlePrisma = {
+      listenerState: { findUnique: vi.fn().mockResolvedValue(null) },
+    } as unknown as typeof prisma;
+    const idle = await getListenerHealthStatus(DEFAULT_STREAM_NAME, idlePrisma);
+    expect(idle.status).toBe('idle');
+    expect(idle.lastCursor).toBeNull();
+
+    const errPrisma = {
+      listenerState: { findUnique: vi.fn().mockRejectedValue(new Error('DB offline')) },
+    } as unknown as typeof prisma;
+    const degraded = await getListenerHealthStatus(DEFAULT_STREAM_NAME, errPrisma);
+    expect(degraded.status).toBe('degraded');
   });
 });

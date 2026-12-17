@@ -435,3 +435,51 @@ export class StellarPaymentListener {
     };
   }
 }
+
+export interface ListenerHealthReport {
+  status: 'active' | 'idle' | 'degraded';
+  streamName: string;
+  driver: string;
+  network: string;
+  lastCursor: string | null;
+  updatedAt: string | null;
+  timestamp: string;
+}
+
+/**
+ * Step 90: Queries ListenerState to report the active stream cursor and status
+ * for GET /health/listener.
+ */
+export async function getListenerHealthStatus(
+  streamName: string = DEFAULT_STREAM_NAME,
+  client: Pick<typeof prisma, 'listenerState'> = prisma,
+): Promise<ListenerHealthReport> {
+  const nowIso = new Date().toISOString();
+  try {
+    const state = await client.listenerState.findUnique({
+      where: { streamName },
+      select: { lastCursor: true, updatedAt: true },
+    });
+
+    return {
+      status: state ? 'active' : 'idle',
+      streamName,
+      driver: envConfig.CHAIN_READER_DRIVER,
+      network: envConfig.STELLAR_NETWORK,
+      lastCursor: state?.lastCursor ?? null,
+      updatedAt: state?.updatedAt ? state.updatedAt.toISOString() : null,
+      timestamp: nowIso,
+    };
+  } catch (err) {
+    logger.warn({ err, streamName }, 'Failed to query ListenerState for health endpoint');
+    return {
+      status: 'degraded',
+      streamName,
+      driver: envConfig.CHAIN_READER_DRIVER,
+      network: envConfig.STELLAR_NETWORK,
+      lastCursor: null,
+      updatedAt: null,
+      timestamp: nowIso,
+    };
+  }
+}

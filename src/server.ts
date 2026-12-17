@@ -35,6 +35,7 @@ import { CustomersServiceDeps } from './modules/customers/customers.controller.j
 import { createCustomersRouter } from './modules/customers/customers.routes.js';
 import { InvoicesServiceDeps } from './modules/invoices/invoices.controller.js';
 import { createInvoicesRouter } from './modules/invoices/invoices.routes.js';
+import { getListenerHealthStatus } from './stellar/listener/listener.service.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.middleware.js';
 
 export interface CreateAppOptions {
@@ -43,6 +44,7 @@ export interface CreateAppOptions {
   customersService?: CustomersServiceDeps;
   invoicesService?: InvoicesServiceDeps;
   publicRateLimiter?: RequestHandler;
+  getListenerHealth?: () => Promise<Record<string, unknown>>;
   registerRoutes?: (app: Express) => void;
 }
 
@@ -88,7 +90,7 @@ export function createApp(options: CreateAppOptions = {}): Express {
     }),
   );
 
-  // 5. Public liveness health check
+  // 5. Public liveness health checks
   app.get('/health', (_req: Request, res: Response) => {
     res.status(200).json({
       status: 'ok',
@@ -97,6 +99,18 @@ export function createApp(options: CreateAppOptions = {}): Express {
       authMode: envConfig.AUTH_MODE,
       timestamp: new Date().toISOString(),
     });
+  });
+
+  // Step 90: Listener stream cursor & status health endpoint
+  app.get('/health/listener', async (_req: Request, res: Response, next) => {
+    try {
+      const report = options.getListenerHealth
+        ? await options.getListenerHealth()
+        : await getListenerHealthStatus();
+      res.status(200).json(report);
+    } catch (err) {
+      next(err);
+    }
   });
 
   // 6. API v1 module routes
