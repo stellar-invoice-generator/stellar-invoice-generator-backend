@@ -150,7 +150,7 @@ describe('Step 75: Spoofed Token Issuer Rejection', () => {
   });
 });
 
-describe('Step 68: Rule 5 — Exact Decimal Remaining Balance Calculation', () =>
+describe('Step 68: Rule 5 — Exact Decimal Remaining Balance Calculation', () => {
   it('should compute remaining balance and cumulative newTotalPaid with zero float drift', () => {
     const partialInvoice: MatcherInvoiceCandidate = {
       ...baseInvoice,
