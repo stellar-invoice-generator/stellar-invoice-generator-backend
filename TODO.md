@@ -103,7 +103,7 @@ For the complete granular breakdown, see [100_step_implementation_plan.md](file:
 - [x] **Step 79**: Implement transaction memo extraction handling multi-operation transactions in `horizonReader.ts`.
 - [x] **Step 80**: Implement `streamPayments(accountAddress, cursor, onPayment, onError)` using Horizon SSE stream.
 - [x] **Step 81**: Implement `fetchRecentPayments(accountAddress, limit)` in `horizonReader.ts` for reconciliation queries.
-- [ ] **Step 82**: Implement chain reader driver factory in `src/stellar/chainReader/index.ts` resolving `horizon` or `rpc`.
+- [x] **Step 82**: Implement chain reader driver factory in `src/stellar/chainReader/index.ts` resolving `horizon` or `rpc`.
 - [ ] **Step 83**: Add unit test mocks in `test/chainReader.test.ts` validating transaction memo and operation index normalization.
 
 ### Stage 9: Streaming Listener & Atomic Settlement (Steps 84–90)

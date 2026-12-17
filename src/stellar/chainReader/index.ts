@@ -1,21 +1,47 @@
 /**
- * @file apps/api/src/stellar/chainReader/index.ts
- * @summary Chain reader factory and barrel export.
+ * @file src/stellar/chainReader/index.ts
+ * @summary Chain reader driver factory and barrel export.
  * 
  * Purpose:
- *   Instantiates the configured chain reader implementation (Horizon or RPC) based on CHAIN_READER_DRIVER.
+ *   [Step 82] Instantiates the configured IChainReader driver ('horizon' or 'rpc')
+ *   based on envConfig.CHAIN_READER_DRIVER or explicit driver override.
  * 
  * Inputs:
- *   - config/env.ts settings.
+ *   - Optional driver override ('horizon' | 'rpc') and endpoint URL.
  * 
  * Outputs:
- *   - Exported `chainReader` singleton fulfilling IChainReader.
+ *   - getChainReader() factory returning an IChainReader instance.
  * 
  * Interacting Modules:
- *   - Used by stellar/listener and stellar/reconciler.
+ *   - Used by stellar/listener/listener.service.ts and stellar/reconciler/reconciler.service.ts.
  */
+
+import { envConfig } from '../../config/env.js';
+import { IChainReader } from './chainReader.interface.js';
+import { HorizonChainReader } from './horizonReader.js';
+import { RpcChainReader } from './rpcReader.js';
 
 export * from './chainReader.interface.js';
 export * from './horizonReader.js';
 export * from './rpcReader.js';
 
+/**
+ * Step 82: Resolves and instantiates the configured IChainReader implementation.
+ */
+export function getChainReader(
+  driver: string = envConfig.CHAIN_READER_DRIVER,
+  endpointUrl?: string,
+): IChainReader {
+  const normalized = driver.trim().toLowerCase();
+
+  switch (normalized) {
+    case 'horizon':
+      return new HorizonChainReader(endpointUrl);
+    case 'rpc':
+      return new RpcChainReader(endpointUrl);
+    default:
+      throw new Error(
+        `Unsupported CHAIN_READER_DRIVER: "${driver}". Expected "horizon" or "rpc".`,
+      );
+  }
+}
