@@ -97,7 +97,7 @@ For the complete granular breakdown, see [100_step_implementation_plan.md](file:
 - [x] **Step 75**: Write unit tests in `test/matcher.test.ts` specifically verifying spoofed token issuer rejection.
 
 ### Stage 8: ChainReader Interface & Horizon SSE Driver (Steps 76–83)
-- [ ] **Step 76**: Define `NormalizedChainPayment` and `IChainReader` interface in `src/stellar/chainReader/chainReader.interface.ts`.
+- [x] **Step 76**: Define `NormalizedChainPayment` and `IChainReader` interface in `src/stellar/chainReader/chainReader.interface.ts`.
 - [ ] **Step 77**: Initialize `@stellar/stellar-sdk` `Horizon.Server` in `src/stellar/chainReader/horizonReader.ts`.
 - [ ] **Step 78**: Implement payment extraction logic normalizing Horizon payment operations to `NormalizedChainPayment`.
 - [ ] **Step 79**: Implement transaction memo extraction handling multi-operation transactions in `horizonReader.ts`.
