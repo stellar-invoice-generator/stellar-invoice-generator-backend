@@ -23,6 +23,7 @@ import { Horizon } from '@stellar/stellar-sdk';
 import { envConfig } from '../../config/env.js';
 import { formatStellarAmount, toDecimal } from '../../utils/amount.util.js';
 import { logger } from '../../utils/logger.util.js';
+import { assertValidStellarAddress } from '../../utils/stellarAddress.util.js';
 import {
   IChainReader,
   NormalizedChainPayment,
@@ -248,6 +249,7 @@ export function createHorizonServer(
 export class HorizonChainReader implements IChainReader {
   readonly driver = 'horizon' as const;
   readonly server: Horizon.Server;
+  private readonly txMemoCache = new Map<string, ExtractedMemoInfo>();
 
   constructor(horizonUrlOrServer?: string | Horizon.Server) {
     if (!horizonUrlOrServer) {
@@ -259,13 +261,60 @@ export class HorizonChainReader implements IChainReader {
     }
   }
 
+  /**
+   * Step 80: Streams incoming payments for an account over Horizon SSE.
+   */
   streamPayments(
-    _accountAddress: string,
-    _cursor: string | undefined,
-    _onPayment: (payment: NormalizedChainPayment) => Promise<void>,
-    _onError: (error: Error) => void,
+    accountAddress: string,
+    cursor: string | undefined,
+    onPayment: (payment: NormalizedChainPayment) => Promise<void>,
+    onError: (error: Error) => void,
   ): () => void {
-    return () => {};
+    assertValidStellarAddress(accountAddress, 'Horizon stream accountAddress');
+
+    let builder = this.server
+      .payments()
+      .forAccount(accountAddress)
+      .join('transactions');
+
+    if (cursor && cursor.trim() !== '') {
+      builder = builder.cursor(cursor.trim());
+    }
+
+    const closeStream = builder.stream({
+      onmessage: async (rawRecord: unknown) => {
+        try {
+          const record = rawRecord as HorizonPaymentOperationLike;
+          if (!isSupportedPaymentOperation(record)) {
+            return;
+          }
+
+          const memoInfo = await resolveTransactionMemo(
+            record,
+            this.server,
+            this.txMemoCache,
+          );
+          const normalized = normalizeHorizonPayment(record, memoInfo);
+          await onPayment(normalized);
+        } catch (err) {
+          const error = err instanceof Error ? err : new Error(String(err));
+          onError(error);
+        }
+      },
+      onerror: (rawError: unknown) => {
+        const error =
+          rawError instanceof Error
+            ? rawError
+            : new Error(`Horizon SSE stream error: ${String(rawError)}`);
+        onError(error);
+      },
+    });
+
+    return () => {
+      if (typeof closeStream === 'function') {
+        closeStream();
+      }
+    };
   }
 
   async fetchRecentPayments(
