@@ -125,6 +125,6 @@ For the complete granular breakdown, see [100_step_implementation_plan.md](file:
 
 ### Stage 11: Dashboard, Hardening & Verification (Steps 97–100)
 - [x] **Step 97**: Implement `getDashboardStats(merchantId)` in `src/modules/dashboard/dashboard.service.ts` (earned, pending, overdue).
-- [ ] **Step 98**: Expose `GET /api/v1/dashboard/stats` in `src/modules/dashboard/dashboard.routes.ts`.
+- [x] **Step 98**: Expose `GET /api/v1/dashboard/stats` in `src/modules/dashboard/dashboard.routes.ts`.
 - [ ] **Step 99**: Implement manual payment assignment endpoint `POST /api/v1/payments/:id/assign` for unmatched payments.
 - [ ] **Step 100**: Run full test suite (`npm test`), lint check (`npm run lint`), and verify `curl http://localhost:4000/health`.
