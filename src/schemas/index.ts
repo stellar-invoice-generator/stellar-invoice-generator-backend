@@ -121,3 +121,9 @@ export const PaymentRecordSchema = z.object({
   timestamp: z.string().datetime(),
 });
 
+export const AssignPaymentSchema = z.object({
+  invoiceId: z.string().uuid('Invalid target invoice UUID'),
+});
+
+export type AssignPaymentInput = z.infer<typeof AssignPaymentSchema>;
+

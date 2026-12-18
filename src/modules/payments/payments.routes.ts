@@ -1,21 +1,56 @@
 /**
- * @file apps/api/src/modules/payments/payments.routes.ts
- * @summary Route definitions for payment auditing and manual intervention.
+ * @file src/modules/payments/payments.routes.ts
+ * @summary Route definitions for manual payment assignment.
  * 
  * Purpose:
- *   Registers endpoints:
- *   - GET  /api/v1/payments               (List payments for merchant)
- *   - GET  /api/v1/payments/needs-review   (List flagged payments: underpaid, wrong asset, no memo)
- *   - POST /api/v1/payments/:id/assign    (Manually assign payment to invoice)
+ *   [Step 99] Registers POST /api/v1/payments/:id/assign protected by authMiddleware
+ *   and validated via UuidParamSchema and AssignPaymentSchema.
  * 
  * Inputs:
- *   - HTTP requests.
+ *   - Authenticated HTTP requests.
  * 
  * Outputs:
- *   - Express Router instance.
+ *   - Configured Express Router instance.
  * 
  * Interacting Modules:
  *   - Protected by middleware/auth.middleware.ts.
+ *   - Validated by middleware/validate.middleware.ts.
  *   - Dispatches to payments.controller.ts.
  */
 
+import { Router } from 'express';
+import { IAuthProvider } from '../auth/auth.interface.js';
+import { createAuthMiddleware } from '../../middleware/auth.middleware.js';
+import { validateBody, validateParams } from '../../middleware/validate.middleware.js';
+import { AssignPaymentSchema, UuidParamSchema } from '../../schemas/index.js';
+import {
+  createPaymentsController,
+  PaymentsServiceDeps,
+} from './payments.controller.js';
+
+export interface CreatePaymentsRouterOptions {
+  authProvider?: IAuthProvider;
+  paymentsService?: PaymentsServiceDeps;
+}
+
+/**
+ * Step 99: Factory creating the payments Express router guarded by authMiddleware.
+ */
+export function createPaymentsRouter(options: CreatePaymentsRouterOptions = {}): Router {
+  const router = Router();
+  const guard = createAuthMiddleware(options.authProvider);
+  const controller = createPaymentsController(options.paymentsService);
+
+  router.use(guard);
+
+  router.post(
+    '/:id/assign',
+    validateParams(UuidParamSchema),
+    validateBody(AssignPaymentSchema),
+    controller.assignPaymentHandler,
+  );
+
+  return router;
+}
+
+export const paymentsRouter: Router = createPaymentsRouter();
