@@ -116,7 +116,7 @@ For the complete granular breakdown, see [100_step_implementation_plan.md](file:
 - [x] **Step 90**: Implement health endpoint `GET /health/listener` in `src/server.ts` reporting active cursor and stream status.
 
 ### Stage 10: Fallback Reconciler & Background Jobs (Steps 91–96)
-- [ ] **Step 91**: Implement `ReconcilerService.runSweep()` in `src/stellar/reconciler/reconciler.service.ts` querying recent ledgers.
+- [x] **Step 91**: Implement `ReconcilerService.runSweep()` in `src/stellar/reconciler/reconciler.service.ts` querying recent ledgers.
 - [ ] **Step 92**: Filter out already-persisted payments and process missed operations through the matcher pipeline.
 - [ ] **Step 93**: Implement `runExpireInvoicesJob()` in `src/jobs/expireInvoices.job.ts` marking overdue invoices as `EXPIRED`.
 - [ ] **Step 94**: Implement `runRemindersJob()` in `src/jobs/reminders.job.ts` logging invoices due within 24 hours.
