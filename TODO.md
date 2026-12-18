@@ -120,7 +120,7 @@ For the complete granular breakdown, see [100_step_implementation_plan.md](file:
 - [x] **Step 92**: Filter out already-persisted payments and process missed operations through the matcher pipeline.
 - [x] **Step 93**: Implement `runExpireInvoicesJob()` in `src/jobs/expireInvoices.job.ts` marking overdue invoices as `EXPIRED`.
 - [x] **Step 94**: Implement `runRemindersJob()` in `src/jobs/reminders.job.ts` logging invoices due within 24 hours.
-- [ ] **Step 95**: Wire up background runner in `src/worker.ts` starting the listener, reconciler interval, and expiry cron.
+- [x] **Step 95**: Wire up background runner in `src/worker.ts` starting the listener, reconciler interval, and expiry cron.
 - [ ] **Step 96**: Implement graceful shutdown (closing DB connections and stream subscriptions) on `SIGINT` / `SIGTERM`.
 
 ### Stage 11: Dashboard, Hardening & Verification (Steps 97–100)
