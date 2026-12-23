@@ -1,0 +1,144 @@
+{
+  "repository": "stellar-invoice-generator/stellar-invoice-generator-backend",
+  "labels": [
+    { "name": "drips-wave", "color": "0ea5e9", "description": "Scoped for Stellar Drips Wave contributors" },
+    { "name": "good first issue", "color": "7057ff", "description": "Good for newcomers" },
+    { "name": "help wanted", "color": "008672", "description": "Extra attention is needed" },
+    { "name": "complexity: low", "color": "22c55e", "description": "100 Wave points — Trivial/Low complexity" },
+    { "name": "complexity: medium", "color": "f59e0b", "description": "150 Wave points — Medium complexity" },
+    { "name": "complexity: high", "color": "ef4444", "description": "200 Wave points — High complexity" },
+    { "name": "stellar", "color": "1d4ed8", "description": "Stellar protocol, Horizon, SEP standards" },
+    { "name": "soroban", "color": "7c3aed", "description": "Soroban smart contracts & RPC" },
+    { "name": "backend", "color": "475569", "description": "Express API, Prisma, worker services" },
+    { "name": "security", "color": "b91c1c", "description": "Security hardening, SSRF, auth, rate limiting" },
+    { "name": "testing", "color": "0f766e", "description": "Unit and integration test coverage" }
+  ],
+  "issues": [
+    {
+      "id": "WAVE-01",
+      "points": 100,
+      "title": "[100 pts] [TESTING] Comprehensive Zod Schema Validation Unit Test Suite",
+      "labels": ["drips-wave", "good first issue", "complexity: low", "testing"],
+      "body": "## Summary\nAdd complete unit test coverage for all Zod validation schemas in `src/schemas/index.ts` to guarantee malformed API payloads are rejected with clear error messages.\n\n## Acceptance Criteria\n- [ ] Create `test/schemas.test.ts`.\n- [ ] Test `CreateInvoiceSchema` with valid payloads, missing required fields, negative/zero amounts, >7 decimal places (e.g. `10.12345678`), invalid asset codes (>12 chars), and non-ISO due dates.\n- [ ] Test `UpdateWalletSchema` rejecting secret seeds (`S...`) and corrupted checksums.\n- [ ] Test `CreateCustomerSchema` and `PaginationQuerySchema` boundary conditions.\n- [ ] `npm test` and `npm run lint` pass with zero errors.\n\n## Files Likely Affected\n- `test/schemas.test.ts`\n- `src/schemas/index.ts`"
+    },
+    {
+      "id": "WAVE-02",
+      "points": 100,
+      "title": "[100 pts] [BACKEND] CSV Export Endpoint for Merchant Payment History",
+      "labels": ["drips-wave", "good first issue", "complexity: low", "backend"],
+      "body": "## Summary\nAllow merchants to export their payment history as RFC-4180 CSV for accounting and tax reconciliation.\n\n## Acceptance Criteria\n- [ ] Add `exportPaymentsCsv(merchantId, filter?)` in `src/modules/payments/payments.service.ts`.\n- [ ] Expose `GET /api/v1/payments/export/csv` with `Content-Type: text/csv` and `Content-Disposition: attachment; filename=\"payments-export.csv\"`.\n- [ ] Columns: `id,invoice_reference,tx_hash,operation_index,sender_address,amount,asset_code,match_result,created_at`.\n- [ ] Properly escape commas, quotes, and newlines; neutralize CSV formula injection (`=`, `+`, `-`, `@`).\n- [ ] Enforce strict tenant isolation so Merchant A cannot export Merchant B's payments.\n- [ ] Add unit tests in `test/payments.test.ts`.\n\n## Files Likely Affected\n- `src/modules/payments/payments.service.ts`\n- `src/modules/payments/payments.controller.ts`\n- `src/modules/payments/payments.routes.ts`\n- `test/payments.test.ts`"
+    },
+    {
+      "id": "WAVE-03",
+      "points": 100,
+      "title": "[100 pts] [BACKEND] Invoice Search, Date-Range Filtering, and Pagination",
+      "labels": ["drips-wave", "good first issue", "complexity: low", "backend"],
+      "body": "## Summary\nExtend `GET /api/v1/invoices` to support pagination (`page`, `limit`), status filtering, date-range filtering (`from`, `to`), and search by reference or description.\n\n## Acceptance Criteria\n- [ ] Add `ListInvoicesQuerySchema` in `src/schemas/index.ts`.\n- [ ] Update `listInvoices` in `src/modules/invoices/invoices.service.ts` to return `{ data, pagination: { page, limit, total, totalPages } }`.\n- [ ] Support `status`, `assetCode`, `search`, `from`, and `to` query parameters.\n- [ ] Update `docs/openapi.json` with the new query params.\n- [ ] Add unit tests in `test/invoices.test.ts`.\n\n## Files Likely Affected\n- `src/schemas/index.ts`\n- `src/modules/invoices/invoices.service.ts`\n- `src/modules/invoices/invoices.controller.ts`\n- `test/invoices.test.ts`"
+    },
+    {
+      "id": "WAVE-04",
+      "points": 100,
+      "title": "[100 pts] [STELLAR] Multi-Asset Registry & Verified Issuer Allowlist Helper",
+      "labels": ["drips-wave", "good first issue", "complexity: low", "stellar"],
+      "body": "## Summary\nAdd a curated Stellar asset registry helper (`XLM`, `USDC`, `EURC`, `yXLM`) for both `TESTNET` and `PUBLIC` networks so merchants can select verified assets without manually typing issuer addresses.\n\n## Acceptance Criteria\n- [ ] Add `SUPPORTED_ASSETS` registry and `resolveAssetIssuer(network, assetCode)` in `src/config/stellar.ts`.\n- [ ] Expose `GET /api/v1/assets` returning supported assets for the active `STELLAR_NETWORK`.\n- [ ] Validate all configured issuer keys using `isValidStellarAddress`.\n- [ ] Add unit tests in `test/stellarAddress.test.ts` or `test/assets.test.ts`.\n\n## Files Likely Affected\n- `src/config/stellar.ts`\n- `src/server.ts`\n- `test/assets.test.ts`"
+    },
+    {
+      "id": "WAVE-05",
+      "points": 100,
+      "title": "[100 pts] [BACKEND] Request Correlation ID Middleware (X-Request-Id) & Structured Logging",
+      "labels": ["drips-wave", "good first issue", "complexity: low", "backend"],
+      "body": "## Summary\nAttach a unique correlation ID (`X-Request-Id`) to every incoming HTTP request, propagate it into `pino` logs, and echo it on every HTTP response including error responses.\n\n## Acceptance Criteria\n- [ ] Create `src/middleware/requestId.middleware.ts` reusing incoming `X-Request-Id` (if safe/valid) or generating a UUIDv4.\n- [ ] Set `X-Request-Id` response header on all responses.\n- [ ] Include `requestId` in `errorHandler` JSON error payloads.\n- [ ] Add tests in `test/middleware.test.ts`.\n\n## Files Likely Affected\n- `src/middleware/requestId.middleware.ts`\n- `src/middleware/errorHandler.middleware.ts`\n- `src/server.ts`\n- `test/middleware.test.ts`"
+    },
+    {
+      "id": "WAVE-06",
+      "points": 100,
+      "title": "[100 pts] [TESTING] Live PostgreSQL End-to-End Integration Test Suite",
+      "labels": ["drips-wave", "good first issue", "complexity: low", "testing"],
+      "body": "## Summary\nAdd an integration test suite that runs against a real PostgreSQL instance (matching CI's Postgres 16 service container) to verify Prisma migrations, unique constraints `(txHash, operationIndex)`, and atomic settlement transactions end-to-end.\n\n## Acceptance Criteria\n- [ ] Create `test/integration/settlement.integration.test.ts` gated behind `RUN_INTEGRATION_TESTS=true`.\n- [ ] Verify invoice creation -> incoming payment -> `PAID` transition -> duplicate `P2002` idempotency against real Postgres.\n- [ ] Add `npm run test:integration` script in `package.json`.\n\n## Files Likely Affected\n- `test/integration/settlement.integration.test.ts`\n- `package.json`\n- `.github/workflows/ci.yml`"
+    },
+    {
+      "id": "WAVE-07",
+      "points": 150,
+      "title": "[150 pts] [STELLAR] Dynamic SEP-7 QR Code SVG & PNG Generator Endpoint",
+      "labels": ["drips-wave", "help wanted", "complexity: medium", "stellar"],
+      "body": "## Summary\nExpose a fast public endpoint that renders scannable QR codes (SVG or PNG) encoding an invoice's `web+stellar:pay` SEP-7 URI for mobile wallets like LOBSTR, Freighter, and xBull.\n\n## Acceptance Criteria\n- [ ] Add `GET /api/v1/invoices/public/:reference/qr?format=svg|png`.\n- [ ] Encode the invoice's exact SEP-7 URI with error correction level `M`.\n- [ ] Set `Cache-Control: public, max-age=3600` and apply public rate limiting.\n- [ ] Return 404 for unknown references and 410 Gone for `CANCELLED`/`EXPIRED` invoices.\n- [ ] Add unit tests verifying valid SVG markup and PNG magic bytes.\n\n## Files Likely Affected\n- `src/modules/invoices/invoices.controller.ts`\n- `src/modules/invoices/invoices.routes.ts`\n- `test/invoices.test.ts`"
+    },
+    {
+      "id": "WAVE-08",
+      "points": 150,
+      "title": "[150 pts] [BACKEND] Server-Side PDF Receipt Generator for Paid Invoices",
+      "labels": ["drips-wave", "help wanted", "complexity: medium", "backend"],
+      "body": "## Summary\nGenerate downloadable PDF receipts for settled (`PAID` or `OVERPAID`) invoices including line items, Stellar transaction hash, explorer link, and payment timestamp.\n\n## Acceptance Criteria\n- [ ] Implement `src/modules/invoices/receipt.service.ts` using `pdfkit`.\n- [ ] Expose `GET /api/v1/invoices/:id/receipt` returning `application/pdf`.\n- [ ] Include merchant business name, customer details, invoice reference, line items, total paid, asset code, and Stellar.expert TX link.\n- [ ] Reject unpaid (`PENDING`, `CANCELLED`, `EXPIRED`) invoices with HTTP 400.\n- [ ] Add unit tests verifying PDF header bytes (`%PDF-`) and status guards.\n\n## Files Likely Affected\n- `src/modules/invoices/receipt.service.ts`\n- `src/modules/invoices/invoices.controller.ts`\n- `src/modules/invoices/invoices.routes.ts`\n- `test/receipt.test.ts`"
+    },
+    {
+      "id": "WAVE-09",
+      "points": 150,
+      "title": "[150 pts] [SECURITY] Configurable Tiered Rate Limiting (Public vs Merchant) with Redis Store Support",
+      "labels": ["drips-wave", "help wanted", "complexity: medium", "security"],
+      "body": "## Summary\nHarden API endpoints with tiered IP/API-key rate limiting returning standard `RateLimit-*` headers and structured JSON `429 Too Many Requests` responses, with optional Redis backing for horizontal scaling.\n\n## Acceptance Criteria\n- [ ] Create `src/middleware/rateLimit.middleware.ts` with separate presets for public checkout routes (30 req/min) and authenticated merchant routes (120 req/min).\n- [ ] Return `{ error: { code: \"RATE_LIMITED\", message, retryAfter } }` on HTTP 429.\n- [ ] Support pluggable store interface (in-memory default, optional Redis URL).\n- [ ] Add integration tests in `test/rateLimit.test.ts` verifying 429 behavior.\n\n## Files Likely Affected\n- `src/middleware/rateLimit.middleware.ts`\n- `src/server.ts`\n- `test/rateLimit.test.ts`"
+    },
+    {
+      "id": "WAVE-10",
+      "points": 150,
+      "title": "[150 pts] [BACKEND] Pluggable Email Notification Service for Payment Confirmations & Overdue Reminders",
+      "labels": ["drips-wave", "help wanted", "complexity: medium", "backend"],
+      "body": "## Summary\nCreate an abstracted email notification service (`IEmailProvider`) with a `ConsoleEmailProvider` for local dev and Resend/SMTP provider for production, dispatching receipts on payment settlement and reminders 24h before due dates.\n\n## Acceptance Criteria\n- [ ] Create `src/modules/notifications/email.service.ts` with `IEmailProvider`, `ConsoleEmailProvider`, and `ResendEmailProvider`.\n- [ ] Render clean HTML & plain-text templates for `invoice.paid` and `invoice.reminder`.\n- [ ] Ensure email dispatch failures are logged and never roll back payment settlement DB transactions.\n- [ ] Wire into `src/jobs/reminders.job.ts` and add unit tests in `test/notifications.test.ts`.\n\n## Files Likely Affected\n- `src/modules/notifications/email.service.ts`\n- `src/jobs/reminders.job.ts`\n- `test/notifications.test.ts`"
+    },
+    {
+      "id": "WAVE-11",
+      "points": 150,
+      "title": "[150 pts] [STELLAR] Live Fiat-to-Crypto FX Quote Service (USD/EUR to XLM/USDC) with Rate Lock Window",
+      "labels": ["drips-wave", "help wanted", "complexity: medium", "stellar"],
+      "body": "## Summary\nAllow merchants to create invoices denominated in fiat (e.g. `$100 USD`) and automatically compute the exact 7-decimal XLM/USDC crypto amount using a pluggable FX oracle with a configurable price-lock TTL.\n\n## Acceptance Criteria\n- [ ] Create `src/modules/fx/fx.service.ts` with an `IFxRateProvider` interface, in-memory TTL cache, and Decimal arithmetic.\n- [ ] Expose `GET /api/v1/fx/quote?fiat=USD&amount=100&asset=XLM`.\n- [ ] Support optional `fiatCurrency` and `fiatAmount` fields when creating an invoice.\n- [ ] Unit tests covering precision, stale-rate rejection, and provider fallback.\n\n## Files Likely Affected\n- `src/modules/fx/fx.service.ts`\n- `src/modules/invoices/invoices.service.ts`\n- `test/fx.test.ts`"
+    },
+    {
+      "id": "WAVE-12",
+      "points": 150,
+      "title": "[150 pts] [BACKEND] Prometheus Metrics Endpoint (/metrics) for Payment Latency & Listener Health",
+      "labels": ["drips-wave", "help wanted", "complexity: medium", "backend"],
+      "body": "## Summary\nExpose a Prometheus-compatible `/metrics` endpoint tracking invoice counts by status, payment match outcomes, Horizon stream reconnects, and reconciler sweep durations.\n\n## Acceptance Criteria\n- [ ] Create `src/utils/metrics.util.ts` collecting counters and histograms (`invoices_created_total`, `payments_processed_total{result}`, `listener_reconnects_total`, `reconciler_sweep_duration_seconds`).\n- [ ] Expose `GET /metrics` returning Prometheus text exposition format.\n- [ ] Instrument listener, reconciler, and invoice service.\n- [ ] Add unit tests in `test/metrics.test.ts`.\n\n## Files Likely Affected\n- `src/utils/metrics.util.ts`\n- `src/server.ts`\n- `src/stellar/listener/listener.service.ts`\n- `test/metrics.test.ts`"
+    },
+    {
+      "id": "WAVE-13",
+      "points": 200,
+      "title": "[200 pts] [SECURITY] Webhook Notification Engine with HMAC-SHA256 Signing, SSRF Guard & Retry Worker",
+      "labels": ["drips-wave", "help wanted", "complexity: high", "security", "backend"],
+      "body": "## Summary\nImplement a production-grade outgoing webhook delivery system dispatching signed events (`invoice.paid`, `invoice.partially_paid`, `invoice.overpaid`, `invoice.expired`) to merchant endpoints with strict SSRF protection and exponential backoff retries.\n\n## Acceptance Criteria\n- [ ] Implement `src/modules/webhooks/webhooks.service.ts` and merchant CRUD routes (`POST/GET/DELETE /api/v1/webhooks`).\n- [ ] Sign payloads with `X-StellarInvoice-Signature: sha256=<hex>` and `X-StellarInvoice-Timestamp`.\n- [ ] **SSRF Protection**: Resolve DNS and reject loopback (`127.0.0.0/8`, `::1`), RFC1918 private networks (`10/8`, `172.16/12`, `192.168/16`), and cloud metadata (`169.254.169.254`); require HTTPS in production.\n- [ ] Implement retry job (`src/jobs/retryWebhooks.job.ts`) with exponential backoff (`1m, 5m, 15m, 1h`) and dead-letter marking after max attempts.\n- [ ] Add unit + SSRF security tests in `test/webhooks.test.ts`.\n\n## Files Likely Affected\n- `src/modules/webhooks/webhooks.service.ts`\n- `src/modules/webhooks/webhooks.routes.ts`\n- `src/jobs/retryWebhooks.job.ts`\n- `src/worker.ts`\n- `test/webhooks.test.ts`"
+    },
+    {
+      "id": "WAVE-14",
+      "points": 200,
+      "title": "[200 pts] [STELLAR] Full Support for Stellar Path Payments (Strict Receive & Strict Send)",
+      "labels": ["drips-wave", "help wanted", "complexity: high", "stellar"],
+      "body": "## Summary\nEnable customers to pay an invoice in any Stellar asset (e.g. XLM or EURC) while the merchant receives their exact requested asset (e.g. USDC) via Stellar's native on-chain path payments.\n\n## Acceptance Criteria\n- [ ] Update `src/stellar/chainReader/horizonReader.ts` to normalize `path_payment_strict_receive` and `path_payment_strict_send` operations.\n- [ ] Extract `dest_asset_type`, `dest_asset_code`, `dest_asset_issuer`, and `dest_amount` as the settlement asset/amount.\n- [ ] Record source asset metadata for audit visibility without breaking existing `NormalizedChainPayment` consumers.\n- [ ] Add comprehensive unit tests in `test/chainReader.test.ts` and `test/matcher.test.ts`.\n\n## Files Likely Affected\n- `src/stellar/chainReader/horizonReader.ts`\n- `src/stellar/chainReader/chainReader.interface.ts`\n- `src/stellar/matcher/matcher.service.ts`\n- `test/chainReader.test.ts`"
+    },
+    {
+      "id": "WAVE-15",
+      "points": 200,
+      "title": "[200 pts] [STELLAR] Multi-Merchant Routing with Stellar Muxed Accounts (SEP-0023)",
+      "labels": ["drips-wave", "help wanted", "complexity: high", "stellar"],
+      "body": "## Summary\nSupport SEP-0023 Muxed Accounts (`M...` addresses) so each invoice can encode a unique 64-bit routing ID directly inside the destination address — eliminating memo-omission errors and freeing transaction memos for customer notes.\n\n## Acceptance Criteria\n- [ ] Implement `src/utils/muxedAccount.util.ts` deriving and decoding `M...` addresses using `@stellar/stellar-sdk` `MuxedAccount`.\n- [ ] Support optional muxed destination generation in `paymentUri.service.ts`.\n- [ ] Extract `to_muxed_id` in `horizonReader.ts` and route matching by muxed ID first, falling back to memo reference.\n- [ ] Add unit tests with official SEP-0023 test vectors in `test/muxedAccount.test.ts`.\n\n## Files Likely Affected\n- `src/utils/muxedAccount.util.ts`\n- `src/stellar/paymentUri/paymentUri.service.ts`\n- `src/stellar/chainReader/horizonReader.ts`\n- `test/muxedAccount.test.ts`"
+    },
+    {
+      "id": "WAVE-16",
+      "points": 200,
+      "title": "[200 pts] [SOROBAN] Implement Stellar RPC ChainReader Driver for SAC Token (USDC/Soroban) Transfers",
+      "labels": ["drips-wave", "help wanted", "complexity: high", "soroban", "stellar"],
+      "body": "## Summary\nImplement the `rpc` driver (`src/stellar/chainReader/rpcReader.ts`) using `@stellar/stellar-sdk` `rpc.Server` (`getEvents`) so StellarInvoice can detect Soroban Stellar Asset Contract (SAC) `transfer` events in addition to classic Horizon payments.\n\n## Acceptance Criteria\n- [ ] Implement `RpcChainReader` implementing `IChainReader` in `src/stellar/chainReader/rpcReader.ts`.\n- [ ] Poll Soroban `getEvents` for SAC `transfer` topics targeting the merchant's address and decode `ScVal` amounts/assets.\n- [ ] Wire `CHAIN_READER_DRIVER=rpc` in `src/stellar/chainReader/index.ts`.\n- [ ] Add unit tests with mocked RPC event payloads in `test/rpcReader.test.ts`.\n\n## Files Likely Affected\n- `src/stellar/chainReader/rpcReader.ts`\n- `src/stellar/chainReader/index.ts`\n- `test/rpcReader.test.ts`"
+    },
+    {
+      "id": "WAVE-17",
+      "points": 200,
+      "title": "[200 pts] [SOROBAN] On-Chain Rust Soroban Invoice Escrow & Milestone Release Contract",
+      "labels": ["drips-wave", "help wanted", "complexity: high", "soroban"],
+      "body": "## Summary\nCreate an optional Rust Soroban smart contract (`contracts/invoice_escrow`) enabling trustless milestone escrow invoices where a customer deposits USDC/XLM into escrow and funds release to the merchant upon approval or auto-refund after expiry.\n\n## Acceptance Criteria\n- [ ] Scaffold `contracts/invoice_escrow` (Cargo.toml, `src/lib.rs`, `src/test.rs`) using `soroban-sdk`.\n- [ ] Implement `create_escrow`, `fund_escrow`, `release_to_merchant`, `refund_expired`, and `get_escrow`.\n- [ ] Enforce `require_auth()` on customer/merchant state transitions and extend persistent storage TTLs on mutations.\n- [ ] Include full `cargo test` unit tests covering funding, release, unauthorized rejection, and expiry refund.\n\n## Files Likely Affected\n- `contracts/invoice_escrow/Cargo.toml`\n- `contracts/invoice_escrow/src/lib.rs`\n- `contracts/invoice_escrow/src/test.rs`"
+    },
+    {
+      "id": "WAVE-18",
+      "points": 200,
+      "title": "[200 pts] [BACKEND] Recurring Subscription Invoices Engine with Idempotent Billing Cycles",
+      "labels": ["drips-wave", "help wanted", "complexity: high", "backend"],
+      "body": "## Summary\nBuild a recurring billing engine allowing merchants to bill customers automatically on `WEEKLY`, `MONTHLY`, or `YEARLY` cadences with idempotent cycle generation and automatic `PAST_DUE` tracking.\n\n## Acceptance Criteria\n- [ ] Add `Subscription` and `SubscriptionCadence` models to `prisma/schema.prisma` + SQL migration.\n- [ ] Expose CRUD endpoints `/api/v1/subscriptions` (create, list, pause, cancel).\n- [ ] Implement `src/jobs/recurringInvoices.job.ts` generating next-cycle invoices idempotently (no duplicates if run multiple times).\n- [ ] Transition subscriptions to `PAST_DUE` when a cycle invoice expires unpaid.\n- [ ] Add unit tests in `test/recurring.test.ts`.\n\n## Files Likely Affected\n- `prisma/schema.prisma`\n- `src/modules/subscriptions/*`\n- `src/jobs/recurringInvoices.job.ts`\n- `test/recurring.test.ts`"
+    }
+  ]
+}

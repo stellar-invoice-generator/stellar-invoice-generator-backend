@@ -148,8 +148,8 @@ For system architecture and design details, see [ARCHITECTURE.md](./ARCHITECTURE
 - [ ] **Step 110**: Deploy a live Stellar Testnet API instance and configure the GitHub repository `homepage` URL.
 
 ### Stage 14: Contributor Readiness & Wave Issues (Steps 111–115)
-- [ ] **Step 111**: Configure standard GitHub repository labels (`good first issue`, `help wanted`, `enhancement`, `stellar`, `soroban`, `security`, `complexity: low|medium|high`).
-- [ ] **Step 112**: Publish 15–25 well-scoped GitHub Issues from `docs/ISSUES.md` + Phase 3 backlog (HMAC webhook delivery worker, Stellar RPC driver, PDF invoice export, Soroban escrow contract, hosted checkout UI, recurring invoices, FX pricing).
-- [ ] **Step 113**: Implement real outgoing HMAC-SHA256 webhook delivery worker with SSRF protection and exponential backoff retries.
-- [ ] **Step 114**: Add real PostgreSQL integration test job in CI running `prisma migrate deploy` + end-to-end API tests against the Postgres service container.
+- [ ] **Step 111**: Run `scripts/publish-wave-issues.mjs --publish` to create standard GitHub labels (`good first issue`, `help wanted`, `drips-wave`, `stellar`, `soroban`, `security`, `complexity: low|medium|high`).
+- [ ] **Step 112**: Publish all 18 genuinely unimplemented Wave issues from `docs/wave-issues.json` to GitHub Issues (6 Trivial / 100 pts, 6 Medium / 150 pts, 6 High / 200 pts).
+- [ ] **Step 113**: Keep high-value Wave issues (HMAC webhook delivery worker, Soroban RPC driver, Soroban escrow contract, SEP-23 muxed accounts) open for external Wave contributors.
+- [x] **Step 114**: Add real PostgreSQL migration gate (`npx prisma validate` + `npx prisma migrate deploy`) in `.github/workflows/ci.yml` against the live Postgres 16 service container.
 - [ ] **Step 115**: Final pre-submission audit (green CI, live Testnet URL, active GitHub Issues, clean `README.md`) and submit for the next Wave.
