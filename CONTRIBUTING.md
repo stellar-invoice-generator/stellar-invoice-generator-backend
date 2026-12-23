@@ -9,7 +9,7 @@ Whether you are fixing a bug, adding new features, improving documentation, or w
 ## 1. Drips Wave Contributor Notice 🌊
 
 StellarInvoice participates in the **Drips Wave** developer incentive program. If you are picking up an open issue for Wave points:
-1. Browse issues marked with the **`wave-bounty`** label or consult [docs/ISSUES.md](file:///docs/ISSUES.md).
+1. Browse issues marked with the **`wave-bounty`** label or consult [docs/ISSUES.md](./docs/ISSUES.md).
 2. Comment on the issue you wish to claim before starting work.
 3. **No untested or low-quality LLM-generated code**: PRs containing untested, unverified, or hallucinated AI code will be rejected immediately. Every contribution must include tests and maintain our high security and code quality standards.
 4. Ensure you understand every line of code submitted. You may be asked to explain design decisions in code review.
@@ -22,7 +22,7 @@ Contributors should be able to get up and running locally in about 10 minutes:
 
 1. **Fork and clone**:
    ```bash
-   git clone https://github.com/<your-username>/stellar-invoice.git
+   git clone https://github.com/<your-username>/stellar-invoice-generator-backend.git
    cd stellar-invoice
    ```
 2. **Install dependencies**:
@@ -97,4 +97,4 @@ Please adhere to these critical design principles:
 
 ## 5. Community & Conduct
 
-All contributors are expected to uphold our [Code of Conduct](file:///CODE_OF_CONDUCT.md). Be respectful, constructive, and collaborative.
+All contributors are expected to uphold our [Code of Conduct](./CODE_OF_CONDUCT.md). Be respectful, constructive, and collaborative.

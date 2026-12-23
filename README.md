@@ -2,7 +2,7 @@
 
 > **Non-custodial, open-source crypto invoicing and automated payment settlement backend for the Stellar network.**
 
-[![CI](https://github.com/stellar-invoice/stellar-invoice/actions/workflows/ci.yml/badge.svg)](https://github.com/stellar-invoice/stellar-invoice/actions/workflows/ci.yml)
+[![CI](https://github.com/stellar-invoice-generator/stellar-invoice-generator-backend/actions/workflows/ci.yml/badge.svg)](https://github.com/stellar-invoice-generator/stellar-invoice-generator-backend/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Stellar](https://img.shields.io/badge/Stellar-Testnet%20%7C%20Public-informational)](https://stellar.org)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.4-blue)](https://www.typescriptlang.org)
@@ -174,8 +174,8 @@ StellarInvoice is designed so any open-source contributor can run the full backe
 
 1. **Clone the repository**:
    ```bash
-   git clone https://github.com/stellar-invoice/stellar-invoice.git
-   cd stellar-invoice
+   git clone https://github.com/stellar-invoice-generator/stellar-invoice-generator-backend.git
+   cd stellar-invoice-generator-backend
    ```
 
 2. **Install dependencies**:
@@ -220,7 +220,7 @@ StellarInvoice is designed so any open-source contributor can run the full backe
 
 ## 6. Environment Variables Reference
 
-See [.env.example](file:///.env.example) for the full configuration template.
+See [.env.example](./.env.example) for the full configuration template.
 
 | Variable | Description | Default / Example |
 | :--- | :--- | :--- |
@@ -238,14 +238,14 @@ See [.env.example](file:///.env.example) for the full configuration template.
 
 ## 7. Open Source & Community
 
-* **Contributing**: Please review [CONTRIBUTING.md](file:///CONTRIBUTING.md) for pull request guidelines, coding conventions, and testing instructions.
-* **Architecture Deep Dive**: Read [ARCHITECTURE.md](file:///ARCHITECTURE.md) for detailed state machine diagrams, cursor handling, and security models.
-* **Payment Matching Rules**: See [docs/MATCHING_GUIDE.md](file:///docs/MATCHING_GUIDE.md).
-* **Wave Contributor Issues**: Browse [docs/ISSUES.md](file:///docs/ISSUES.md) for 100-200 pt bounty issues.
-* **Security Policy**: See [SECURITY.md](file:///SECURITY.md).
+* **Contributing**: Please review [CONTRIBUTING.md](./CONTRIBUTING.md) for pull request guidelines, coding conventions, and testing instructions.
+* **Architecture Deep Dive**: Read [ARCHITECTURE.md](./ARCHITECTURE.md) for detailed state machine diagrams, cursor handling, and security models.
+* **Payment Matching Rules**: See [docs/MATCHING_GUIDE.md](./docs/MATCHING_GUIDE.md).
+* **Wave Contributor Issues**: Browse [docs/ISSUES.md](./docs/ISSUES.md) or the [GitHub Issues](https://github.com/stellar-invoice-generator/stellar-invoice-generator-backend/issues) tab for open bounty issues.
+* **Security Policy**: See [SECURITY.md](./SECURITY.md).
 
 ---
 
 ## 8. License
 
-This project is licensed under the [Apache License 2.0](file:///LICENSE).
+This project is licensed under the [Apache License 2.0](./LICENSE).

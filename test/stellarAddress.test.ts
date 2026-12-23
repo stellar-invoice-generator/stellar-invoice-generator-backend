@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { Keypair, StrKey, Networks } from '@stellar/stellar-sdk';
+import { Keypair, Networks } from '@stellar/stellar-sdk';
 import {
   isValidStellarAddress,
   isSecretSeed,

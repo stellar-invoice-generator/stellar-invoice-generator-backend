@@ -604,6 +604,87 @@ describe('Step 39 & 40: Global Express Middleware & Protected Endpoint HTTP Inte
   });
 });
 
-describe('Stage 4: Pending Integration Suites', () => {
-  it.todo('tenant isolation: merchant A cannot access, view, or modify invoices of merchant B');
+describe('Step 100: End-to-End Multi-Tenant Invoice Isolation Verification', () => {
+  it('tenant isolation: merchant A cannot access, view, or cancel invoices of merchant B', async () => {
+    const merchantAId = '11111111-1111-4111-8111-111111111111';
+    const merchantBId = '22222222-2222-4222-8222-222222222222';
+    const merchantBInvoiceId = '77777777-7777-4777-8777-777777777777';
+
+    const authProvider: IAuthProvider = {
+      mode: 'api_key',
+      authenticate: vi.fn(async ({ apiKey }) => {
+        if (apiKey === 'key-a') {
+          return { authUserId: 'auth-a', email: 'a@test.io', merchantId: merchantAId, role: 'merchant' };
+        }
+        if (apiKey === 'key-b') {
+          return { authUserId: 'auth-b', email: 'b@test.io', merchantId: merchantBId, role: 'merchant' };
+        }
+        return null;
+      }),
+      verifyApiKey: vi.fn().mockResolvedValue(null),
+      verifyToken: vi.fn().mockResolvedValue(null),
+    };
+
+    const { NotFoundError } = await import('../src/middleware/errorHandler.middleware.js');
+    const app = createApp({
+      authProvider,
+      invoicesService: {
+        createInvoice: vi.fn(),
+        listInvoices: vi.fn().mockResolvedValue({
+          items: [],
+          pagination: { page: 1, limit: 20, total: 0, totalPages: 0 },
+        }),
+        getInvoiceById: vi.fn(async (merchantId: string, id: string) => {
+          if (merchantId !== merchantBId || id !== merchantBInvoiceId) {
+            throw new NotFoundError('Invoice not found.');
+          }
+          return {
+            id: merchantBInvoiceId,
+            merchantId: merchantBId,
+            reference: 'INV-B99999',
+            amount: '100.0000000',
+            amountPaid: '0.0000000',
+            assetCode: 'XLM',
+            description: 'Merchant B Private Invoice',
+            dueDate: new Date(),
+            status: 'PENDING',
+            createdAt: new Date(),
+            updatedAt: new Date(),
+          };
+        }),
+        cancelInvoice: vi.fn(async (merchantId: string) => {
+          if (merchantId !== merchantBId) {
+            throw new NotFoundError('Invoice not found.');
+          }
+          throw new Error('Should not be reached by Merchant A');
+        }),
+        getPublicInvoiceByReference: vi.fn(),
+      },
+    });
+
+    const isolationServer = await new Promise<http.Server>((resolve) => {
+      const s = app.listen(0, '127.0.0.1', () => resolve(s));
+    });
+    const url = `http://127.0.0.1:${(isolationServer.address() as AddressInfo).port}`;
+
+    try {
+      const viewByA = await fetch(`${url}/api/v1/invoices/${merchantBInvoiceId}`, {
+        headers: { 'X-API-Key': 'key-a' },
+      });
+      expect(viewByA.status).toBe(404);
+
+      const cancelByA = await fetch(`${url}/api/v1/invoices/${merchantBInvoiceId}/cancel`, {
+        method: 'POST',
+        headers: { 'X-API-Key': 'key-a' },
+      });
+      expect(cancelByA.status).toBe(404);
+
+      const viewByB = await fetch(`${url}/api/v1/invoices/${merchantBInvoiceId}`, {
+        headers: { 'X-API-Key': 'key-b' },
+      });
+      expect(viewByB.status).toBe(200);
+    } finally {
+      await new Promise<void>((resolve) => isolationServer.close(() => resolve()));
+    }
+  });
 });

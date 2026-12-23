@@ -6,9 +6,13 @@ on:
   pull_request:
     branches: [main, master, develop]
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   validate:
-    name: Lint, Typecheck & Tests
+    name: Lint, Typecheck, Build & Tests
     runs-on: ubuntu-latest
 
     services:
@@ -26,6 +30,16 @@ jobs:
           --health-timeout 5s
           --health-retries 5
 
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/stellar_invoice_test?schema=public
+      DIRECT_URL: postgresql://postgres:postgres@localhost:5432/stellar_invoice_test?schema=public
+      AUTH_MODE: api_key
+      DEV_API_KEY: ci-test-api-key-not-for-production
+      STELLAR_NETWORK: TESTNET
+      HORIZON_URL: https://horizon-testnet.stellar.org
+      PLATFORM_WALLET_PUBLIC_ADDRESS: GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -37,20 +51,19 @@ jobs:
           cache: 'npm'
 
       - name: Install dependencies
-        run: npm install
+        run: npm ci
 
       - name: Generate Prisma Client
         run: npx prisma generate
-        continue-on-error: true
 
       - name: Run ESLint
         run: npm run lint
-        continue-on-error: true
 
       - name: Run Typecheck
         run: npm run typecheck
-        continue-on-error: true
 
-      - name: Run Unit Tests
+      - name: Build TypeScript
+        run: npm run build
+
+      - name: Run Unit & Integration Tests
         run: npm run test
-        continue-on-error: true

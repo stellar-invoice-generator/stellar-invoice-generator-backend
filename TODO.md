@@ -1,7 +1,7 @@
 # StellarInvoice Backend Implementation Roadmap & Build Checklist 📋
 
-This document tracks the phased 100-step micro-implementation order for the standalone StellarInvoice backend.
-For the complete granular breakdown, see [100_step_implementation_plan.md](file:///C:/Users/mhizd/.gemini/antigravity/brain/534763cf-6c2b-4fba-afb7-72a14afd2592/100_step_implementation_plan.md).
+This document tracks the phased implementation roadmap for the standalone StellarInvoice backend.
+For system architecture and design details, see [ARCHITECTURE.md](./ARCHITECTURE.md).
 
 ---
 
@@ -127,4 +127,29 @@ For the complete granular breakdown, see [100_step_implementation_plan.md](file:
 - [x] **Step 97**: Implement `getDashboardStats(merchantId)` in `src/modules/dashboard/dashboard.service.ts` (earned, pending, overdue).
 - [x] **Step 98**: Expose `GET /api/v1/dashboard/stats` in `src/modules/dashboard/dashboard.routes.ts`.
 - [x] **Step 99**: Implement manual payment assignment endpoint `POST /api/v1/payments/:id/assign` for unmatched payments.
-- [ ] **Step 100**: Run full test suite (`npm test`), lint check (`npm run lint`), and verify `curl http://localhost:4000/health`.
+- [x] **Step 100**: Run full test suite (`npm test`), lint check (`npm run lint`), and verify `curl http://localhost:4000/health`.
+
+---
+
+## Phase 2: Wave Acceptance & Production Readiness (Steps 101–115)
+
+### Stage 12: CI Hardening & Repository Hygiene (Steps 101–105)
+- [x] **Step 101**: Remove `continue-on-error: true` from `.github/workflows/ci.yml` so lint, typecheck, build, and tests strictly gate PRs and pushes.
+- [x] **Step 102**: Fix broken `file:///` links and outdated repository URLs/badges in `README.md`, `CONTRIBUTING.md`, and `TODO.md`.
+- [x] **Step 103**: Commit all completed work (Steps 91–102) and push to `origin/main`.
+- [ ] **Step 104**: Verify GitHub Actions CI passes genuinely green on `main` (zero `continue-on-error` bypasses).
+- [ ] **Step 105**: Add `Dockerfile` and deployment manifest (`render.yaml`) for one-click Stellar Testnet deployment.
+
+### Stage 13: Developer Experience & API Documentation (Steps 106–110)
+- [ ] **Step 106**: Add OpenAPI 3.0 specification (`docs/openapi.yaml`) covering every REST endpoint and schema.
+- [ ] **Step 107**: Mount interactive Swagger UI at `GET /docs` and raw spec at `GET /openapi.json` in `src/server.ts`.
+- [ ] **Step 108**: Export a ready-to-import Postman collection (`docs/stellar-invoice.postman_collection.json`).
+- [ ] **Step 109**: Add an end-to-end Stellar Testnet walkthrough in `README.md` with sample `curl` requests and real Testnet transaction proof.
+- [ ] **Step 110**: Deploy a live Stellar Testnet API instance and configure the GitHub repository `homepage` URL.
+
+### Stage 14: Contributor Readiness & Wave Issues (Steps 111–115)
+- [ ] **Step 111**: Configure standard GitHub repository labels (`good first issue`, `help wanted`, `enhancement`, `stellar`, `soroban`, `security`, `complexity: low|medium|high`).
+- [ ] **Step 112**: Publish 15–25 well-scoped GitHub Issues from `docs/ISSUES.md` + Phase 3 backlog (HMAC webhook delivery worker, Stellar RPC driver, PDF invoice export, Soroban escrow contract, hosted checkout UI, recurring invoices, FX pricing).
+- [ ] **Step 113**: Implement real outgoing HMAC-SHA256 webhook delivery worker with SSRF protection and exponential backoff retries.
+- [ ] **Step 114**: Add real PostgreSQL integration test job in CI running `prisma migrate deploy` + end-to-end API tests against the Postgres service container.
+- [ ] **Step 115**: Final pre-submission audit (green CI, live Testnet URL, active GitHub Issues, clean `README.md`) and submit for the next Wave.
