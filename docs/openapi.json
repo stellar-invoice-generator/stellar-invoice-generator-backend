@@ -1,0 +1,313 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "StellarInvoice Backend API",
+    "version": "0.1.0",
+    "description": "Non-custodial crypto invoicing and automated Stellar payment settlement API. Generates SEP-7 payment links and settles invoices automatically via Horizon SSE streaming and periodic ledger reconciliation.",
+    "license": {
+      "name": "Apache-2.0",
+      "url": "https://www.apache.org/licenses/LICENSE-2.0.html"
+    }
+  },
+  "servers": [
+    {
+      "url": "http://localhost:4000",
+      "description": "Local development server"
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "ApiKeyAuth": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-API-Key"
+      },
+      "BearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      }
+    },
+    "schemas": {
+      "ErrorResponse": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": { "type": "string" },
+              "message": { "type": "string" },
+              "details": { "type": "object", "nullable": true }
+            }
+          }
+        }
+      },
+      "UpdateWalletRequest": {
+        "type": "object",
+        "required": ["walletAddress"],
+        "properties": {
+          "walletAddress": {
+            "type": "string",
+            "description": "Valid Stellar Ed25519 public key (G...)",
+            "example": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF"
+          }
+        }
+      },
+      "CreateCustomerRequest": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "name": { "type": "string", "example": "Acme Corp" },
+          "email": { "type": "string", "format": "email", "example": "billing@acme.example" },
+          "stellarAddress": { "type": "string", "nullable": true }
+        }
+      },
+      "CreateInvoiceRequest": {
+        "type": "object",
+        "required": ["amount", "assetCode", "dueDate"],
+        "properties": {
+          "customerId": { "type": "string", "format": "uuid", "nullable": true },
+          "title": { "type": "string", "example": "Q4 Design Retainer" },
+          "description": { "type": "string", "nullable": true },
+          "amount": { "type": "string", "example": "250.0000000" },
+          "assetCode": { "type": "string", "example": "XLM" },
+          "assetIssuer": { "type": "string", "nullable": true },
+          "dueDate": { "type": "string", "format": "date-time", "example": "2026-12-31T23:59:59.000Z" },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["description", "quantity", "unitPrice"],
+              "properties": {
+                "description": { "type": "string" },
+                "quantity": { "type": "number", "minimum": 1 },
+                "unitPrice": { "type": "string", "example": "125.0000000" }
+              }
+            }
+          }
+        }
+      },
+      "AssignPaymentRequest": {
+        "type": "object",
+        "required": ["invoiceId"],
+        "properties": {
+          "invoiceId": { "type": "string", "format": "uuid" }
+        }
+      }
+    }
+  },
+  "paths": {
+    "/health": {
+      "get": {
+        "tags": ["Health"],
+        "summary": "API liveness probe",
+        "responses": {
+          "200": { "description": "Service is healthy" }
+        }
+      }
+    },
+    "/health/listener": {
+      "get": {
+        "tags": ["Health"],
+        "summary": "Stellar payment listener cursor and stream status",
+        "responses": {
+          "200": { "description": "Listener health status and active ledger cursor" }
+        }
+      }
+    },
+    "/api/v1/auth/me": {
+      "get": {
+        "tags": ["Auth"],
+        "summary": "Return authenticated merchant identity",
+        "security": [{ "ApiKeyAuth": [] }, { "BearerAuth": [] }],
+        "responses": {
+          "200": { "description": "Authenticated merchant context" },
+          "401": { "description": "Unauthorized" }
+        }
+      }
+    },
+    "/api/v1/merchants/profile": {
+      "get": {
+        "tags": ["Merchants"],
+        "summary": "Get merchant profile",
+        "security": [{ "ApiKeyAuth": [] }, { "BearerAuth": [] }],
+        "responses": {
+          "200": { "description": "Merchant profile" }
+        }
+      }
+    },
+    "/api/v1/merchants/wallet": {
+      "put": {
+        "tags": ["Merchants"],
+        "summary": "Update merchant receiving Stellar public address (G...)",
+        "security": [{ "ApiKeyAuth": [] }, { "BearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/UpdateWalletRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Wallet updated" },
+          "400": { "description": "Invalid Stellar address or secret seed rejected" }
+        }
+      }
+    },
+    "/api/v1/customers": {
+      "get": {
+        "tags": ["Customers"],
+        "summary": "List merchant customers (paginated)",
+        "security": [{ "ApiKeyAuth": [] }, { "BearerAuth": [] }],
+        "parameters": [
+          { "name": "page", "in": "query", "schema": { "type": "integer", "default": 1 } },
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "default": 20 } }
+        ],
+        "responses": {
+          "200": { "description": "Paginated customer list" }
+        }
+      },
+      "post": {
+        "tags": ["Customers"],
+        "summary": "Create a new customer",
+        "security": [{ "ApiKeyAuth": [] }, { "BearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CreateCustomerRequest" }
+            }
+          }
+        },
+        "responses": {
+          "201": { "description": "Customer created" }
+        }
+      }
+    },
+    "/api/v1/customers/{id}": {
+      "get": {
+        "tags": ["Customers"],
+        "summary": "Get a customer by ID (tenant-scoped)",
+        "security": [{ "ApiKeyAuth": [] }, { "BearerAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": {
+          "200": { "description": "Customer details" },
+          "404": { "description": "Customer not found" }
+        }
+      },
+      "put": {
+        "tags": ["Customers"],
+        "summary": "Update a customer by ID",
+        "security": [{ "ApiKeyAuth": [] }, { "BearerAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": {
+          "200": { "description": "Customer updated" }
+        }
+      }
+    },
+    "/api/v1/invoices": {
+      "get": {
+        "tags": ["Invoices"],
+        "summary": "List merchant invoices with optional status filter",
+        "security": [{ "ApiKeyAuth": [] }, { "BearerAuth": [] }],
+        "parameters": [
+          { "name": "status", "in": "query", "schema": { "type": "string", "enum": ["PENDING", "PARTIALLY_PAID", "PAID", "OVERPAID", "EXPIRED", "CANCELLED"] } }
+        ],
+        "responses": {
+          "200": { "description": "List of invoices" }
+        }
+      },
+      "post": {
+        "tags": ["Invoices"],
+        "summary": "Create invoice with unique 28-byte memo reference and SEP-7 payment link",
+        "security": [{ "ApiKeyAuth": [] }, { "BearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CreateInvoiceRequest" }
+            }
+          }
+        },
+        "responses": {
+          "201": { "description": "Invoice created with SEP-7 URI" }
+        }
+      }
+    },
+    "/api/v1/invoices/{id}": {
+      "get": {
+        "tags": ["Invoices"],
+        "summary": "Get invoice by ID",
+        "security": [{ "ApiKeyAuth": [] }, { "BearerAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": {
+          "200": { "description": "Invoice details" }
+        }
+      }
+    },
+    "/api/v1/invoices/{id}/cancel": {
+      "post": {
+        "tags": ["Invoices"],
+        "summary": "Cancel a PENDING invoice",
+        "security": [{ "ApiKeyAuth": [] }, { "BearerAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": {
+          "200": { "description": "Invoice cancelled" }
+        }
+      }
+    },
+    "/api/v1/invoices/public/{reference}": {
+      "get": {
+        "tags": ["Public Checkout"],
+        "summary": "Public sanitized invoice view for customer checkout (rate-limited)",
+        "parameters": [
+          { "name": "reference", "in": "path", "required": true, "schema": { "type": "string", "example": "INV-8F3K2A" } }
+        ],
+        "responses": {
+          "200": { "description": "Sanitized invoice and SEP-7 payment link" },
+          "404": { "description": "Invoice not found" }
+        }
+      }
+    },
+    "/api/v1/payments/{id}/assign": {
+      "post": {
+        "tags": ["Payments"],
+        "summary": "Manually assign an unmatched on-chain payment to an invoice",
+        "security": [{ "ApiKeyAuth": [] }, { "BearerAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/AssignPaymentRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Payment assigned and invoice updated atomically" }
+        }
+      }
+    },
+    "/api/v1/dashboard/stats": {
+      "get": {
+        "tags": ["Dashboard"],
+        "summary": "Aggregated earned, pending, and overdue invoice metrics",
+        "security": [{ "ApiKeyAuth": [] }, { "BearerAuth": [] }],
+        "responses": {
+          "200": { "description": "Dashboard financial summary" }
+        }
+      }
+    }
+  }
+}

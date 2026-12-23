@@ -1,0 +1,164 @@
+{
+  "info": {
+    "name": "StellarInvoice Backend API",
+    "description": "Non-custodial crypto invoicing and automated Stellar payment settlement API.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:4000" },
+    { "key": "apiKey", "value": "dev-secret-api-key-change-in-production" },
+    { "key": "invoiceId", "value": "" },
+    { "key": "invoiceReference", "value": "INV-8F3K2A" },
+    { "key": "paymentId", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "Health",
+      "item": [
+        {
+          "name": "API Liveness",
+          "request": { "method": "GET", "url": "{{baseUrl}}/health" }
+        },
+        {
+          "name": "Listener Stream Health",
+          "request": { "method": "GET", "url": "{{baseUrl}}/health/listener" }
+        }
+      ]
+    },
+    {
+      "name": "Auth & Merchants",
+      "item": [
+        {
+          "name": "Who Am I",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "X-API-Key", "value": "{{apiKey}}" }],
+            "url": "{{baseUrl}}/api/v1/auth/me"
+          }
+        },
+        {
+          "name": "Get Merchant Profile",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "X-API-Key", "value": "{{apiKey}}" }],
+            "url": "{{baseUrl}}/api/v1/merchants/profile"
+          }
+        },
+        {
+          "name": "Update Receiving Wallet",
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "X-API-Key", "value": "{{apiKey}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"walletAddress\": \"GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/merchants/wallet"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Customers",
+      "item": [
+        {
+          "name": "Create Customer",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "X-API-Key", "value": "{{apiKey}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Acme Corp\",\n  \"email\": \"billing@acme.example\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/customers"
+          }
+        },
+        {
+          "name": "List Customers",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "X-API-Key", "value": "{{apiKey}}" }],
+            "url": "{{baseUrl}}/api/v1/customers?page=1&limit=20"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Invoices",
+      "item": [
+        {
+          "name": "Create Invoice (SEP-7 Payment Link)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "X-API-Key", "value": "{{apiKey}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Website Audit\",\n  \"amount\": \"50.0000000\",\n  \"assetCode\": \"XLM\",\n  \"dueDate\": \"2026-12-31T23:59:59.000Z\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/invoices"
+          }
+        },
+        {
+          "name": "List Invoices",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "X-API-Key", "value": "{{apiKey}}" }],
+            "url": "{{baseUrl}}/api/v1/invoices"
+          }
+        },
+        {
+          "name": "Public Checkout Invoice",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/invoices/public/{{invoiceReference}}"
+          }
+        },
+        {
+          "name": "Cancel Invoice",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "X-API-Key", "value": "{{apiKey}}" }],
+            "url": "{{baseUrl}}/api/v1/invoices/{{invoiceId}}/cancel"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Payments & Dashboard",
+      "item": [
+        {
+          "name": "Dashboard Stats",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "X-API-Key", "value": "{{apiKey}}" }],
+            "url": "{{baseUrl}}/api/v1/dashboard/stats"
+          }
+        },
+        {
+          "name": "Manually Assign Unmatched Payment",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "X-API-Key", "value": "{{apiKey}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"invoiceId\": \"{{invoiceId}}\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/payments/{{paymentId}}/assign"
+          }
+        }
+      ]
+    }
+  ]
+}

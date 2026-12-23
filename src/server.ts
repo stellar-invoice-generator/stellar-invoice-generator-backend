@@ -19,7 +19,9 @@
  *   - Uses middleware/errorHandler.middleware.ts, auth.middleware.ts, utils/logger.util.ts.
  */
 
+import fs from 'node:fs';
 import http from 'node:http';
+import path from 'node:path';
 import express, { Express, Request, RequestHandler, Response } from 'express';
 import helmet from 'helmet';
 import cors from 'cors';
@@ -117,6 +119,42 @@ export function createApp(options: CreateAppOptions = {}): Express {
     } catch (err) {
       next(err);
     }
+  });
+
+  // Step 107: OpenAPI 3.0 spec and interactive Swagger UI
+  app.get('/openapi.json', (_req: Request, res: Response, next) => {
+    try {
+      const specPath = path.resolve(process.cwd(), 'docs/openapi.json');
+      const spec = JSON.parse(fs.readFileSync(specPath, 'utf8')) as Record<string, unknown>;
+      res.status(200).json(spec);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.get('/docs', (_req: Request, res: Response) => {
+    res.setHeader(
+      'Content-Security-Policy',
+      "default-src 'self'; script-src 'self' 'unsafe-inline' https://unpkg.com; style-src 'self' 'unsafe-inline' https://unpkg.com; img-src 'self' data: https://unpkg.com;",
+    );
+    res.status(200).type('html').send(`<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>StellarInvoice API Docs</title>
+    <link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5/swagger-ui.css" />
+  </head>
+  <body>
+    <div id="swagger-ui"></div>
+    <script src="https://unpkg.com/swagger-ui-dist@5/swagger-ui-bundle.js"></script>
+    <script>
+      window.onload = function () {
+        window.ui = SwaggerUIBundle({ url: '/openapi.json', dom_id: '#swagger-ui' });
+      };
+    </script>
+  </body>
+</html>`);
   });
 
   // 6. API v1 module routes

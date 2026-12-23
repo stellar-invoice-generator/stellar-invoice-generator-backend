@@ -137,13 +137,13 @@ For system architecture and design details, see [ARCHITECTURE.md](./ARCHITECTURE
 - [x] **Step 101**: Remove `continue-on-error: true` from `.github/workflows/ci.yml` so lint, typecheck, build, and tests strictly gate PRs and pushes.
 - [x] **Step 102**: Fix broken `file:///` links and outdated repository URLs/badges in `README.md`, `CONTRIBUTING.md`, and `TODO.md`.
 - [x] **Step 103**: Commit all completed work (Steps 91–102) and push to `origin/main`.
-- [ ] **Step 104**: Verify GitHub Actions CI passes genuinely green on `main` (zero `continue-on-error` bypasses).
-- [ ] **Step 105**: Add `Dockerfile` and deployment manifest (`render.yaml`) for one-click Stellar Testnet deployment.
+- [x] **Step 104**: Verify GitHub Actions CI passes genuinely green on `main` (zero `continue-on-error` bypasses).
+- [x] **Step 105**: Add `Dockerfile` and deployment manifest (`render.yaml`) for one-click Stellar Testnet deployment.
 
 ### Stage 13: Developer Experience & API Documentation (Steps 106–110)
-- [ ] **Step 106**: Add OpenAPI 3.0 specification (`docs/openapi.yaml`) covering every REST endpoint and schema.
-- [ ] **Step 107**: Mount interactive Swagger UI at `GET /docs` and raw spec at `GET /openapi.json` in `src/server.ts`.
-- [ ] **Step 108**: Export a ready-to-import Postman collection (`docs/stellar-invoice.postman_collection.json`).
+- [x] **Step 106**: Add OpenAPI 3.0 specification (`docs/openapi.json`) covering every REST endpoint and schema.
+- [x] **Step 107**: Mount interactive Swagger UI at `GET /docs` and raw spec at `GET /openapi.json` in `src/server.ts`.
+- [x] **Step 108**: Export a ready-to-import Postman collection (`docs/stellar-invoice.postman_collection.json`).
 - [ ] **Step 109**: Add an end-to-end Stellar Testnet walkthrough in `README.md` with sample `curl` requests and real Testnet transaction proof.
 - [ ] **Step 110**: Deploy a live Stellar Testnet API instance and configure the GitHub repository `homepage` URL.
 

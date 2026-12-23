@@ -1,0 +1,71 @@
+databases:
+  - name: stellar-invoice-db
+    databaseName: stellar_invoice
+    user: stellar_invoice
+    plan: free
+
+services:
+  - type: web
+    name: stellar-invoice-api
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: API_HOST
+        value: 0.0.0.0
+      - key: API_PORT
+        value: "4000"
+      - key: STELLAR_NETWORK
+        value: TESTNET
+      - key: HORIZON_URL
+        value: https://horizon-testnet.stellar.org
+      - key: CHAIN_READER_DRIVER
+        value: horizon
+      - key: AUTH_MODE
+        value: api_key
+      - key: DEV_API_KEY
+        generateValue: true
+      - key: PLATFORM_WALLET_PUBLIC_ADDRESS
+        sync: false
+      - key: DATABASE_URL
+        fromDatabase:
+          name: stellar-invoice-db
+          property: connectionString
+      - key: DIRECT_URL
+        fromDatabase:
+          name: stellar-invoice-db
+          property: connectionString
+
+  - type: worker
+    name: stellar-invoice-worker
+    runtime: docker
+    plan: free
+    dockerCommand: node dist/worker.js
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: STELLAR_NETWORK
+        value: TESTNET
+      - key: HORIZON_URL
+        value: https://horizon-testnet.stellar.org
+      - key: CHAIN_READER_DRIVER
+        value: horizon
+      - key: AUTH_MODE
+        value: api_key
+      - key: DEV_API_KEY
+        fromService:
+          type: web
+          name: stellar-invoice-api
+          envVarKey: DEV_API_KEY
+      - key: PLATFORM_WALLET_PUBLIC_ADDRESS
+        sync: false
+      - key: DATABASE_URL
+        fromDatabase:
+          name: stellar-invoice-db
+          property: connectionString
+      - key: DIRECT_URL
+        fromDatabase:
+          name: stellar-invoice-db
+          property: connectionString
