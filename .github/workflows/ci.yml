@@ -25,15 +25,15 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --health-cmd pg_isready
+          --health-cmd "pg_isready -U postgres -d stellar_invoice_test"
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
 
     env:
       NODE_ENV: test
-      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/stellar_invoice_test?schema=public
-      DIRECT_URL: postgresql://postgres:postgres@localhost:5432/stellar_invoice_test?schema=public
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/stellar_invoice_test?schema=public
+      DIRECT_URL: postgresql://postgres:postgres@127.0.0.1:5432/stellar_invoice_test?schema=public
       AUTH_MODE: api_key
       DEV_API_KEY: ci-test-api-key-not-for-production
       STELLAR_NETWORK: TESTNET

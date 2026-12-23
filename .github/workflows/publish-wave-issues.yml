@@ -1,0 +1,38 @@
+name: Publish Wave Issues
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Preview only without creating issues'
+        type: boolean
+        required: true
+        default: false
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  publish:
+    name: Create Wave Labels & Issues
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Publish Wave Issues
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            node scripts/publish-wave-issues.mjs
+          else
+            node scripts/publish-wave-issues.mjs --publish
+          fi
