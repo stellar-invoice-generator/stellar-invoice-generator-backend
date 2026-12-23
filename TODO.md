@@ -144,7 +144,7 @@ For system architecture and design details, see [ARCHITECTURE.md](./ARCHITECTURE
 - [x] **Step 106**: Add OpenAPI 3.0 specification (`docs/openapi.json`) covering every REST endpoint and schema.
 - [x] **Step 107**: Mount interactive Swagger UI at `GET /docs` and raw spec at `GET /openapi.json` in `src/server.ts`.
 - [x] **Step 108**: Export a ready-to-import Postman collection (`docs/stellar-invoice.postman_collection.json`).
-- [ ] **Step 109**: Add an end-to-end Stellar Testnet walkthrough in `README.md` with sample `curl` requests and real Testnet transaction proof.
+- [x] **Step 109**: Add an end-to-end Stellar Testnet walkthrough in `README.md` with sample `curl` requests and real Testnet transaction proof.
 - [ ] **Step 110**: Deploy a live Stellar Testnet API instance and configure the GitHub repository `homepage` URL.
 
 ### Stage 14: Contributor Readiness & Wave Issues (Steps 111–115)

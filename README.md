@@ -210,11 +210,42 @@ StellarInvoice is designed so any open-source contributor can run the full backe
      npm run dev:worker
      ```
 
-7. **Verify local setup**:
+7. **Verify local setup & interactive API docs**:
    ```bash
    curl http://localhost:4000/health
-   # Response: {"status":"ok","timestamp":"..."}
+   # Response: {"status":"ok","service":"stellar-invoice-api","network":"TESTNET",...}
    ```
+   - Open interactive Swagger UI at **http://localhost:4000/docs**
+   - Raw OpenAPI 3.0 specification: **http://localhost:4000/openapi.json** ([docs/openapi.json](./docs/openapi.json))
+   - Import the ready-to-use Postman collection: [docs/stellar-invoice.postman_collection.json](./docs/stellar-invoice.postman_collection.json)
+
+### Quick End-to-End Testnet Walkthrough
+
+```bash
+# 1. Verify authentication
+curl -H "X-API-Key: dev-secret-api-key-change-in-production" \
+  http://localhost:4000/api/v1/auth/me
+
+# 2. Create a Testnet XLM invoice (generates a unique <=28-byte memo & SEP-7 link)
+curl -X POST http://localhost:4000/api/v1/invoices \
+  -H "X-API-Key: dev-secret-api-key-change-in-production" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "title": "Stellar Testnet Demo Invoice",
+    "amount": "25.0000000",
+    "assetCode": "XLM",
+    "dueDate": "2026-12-31T23:59:59.000Z"
+  }'
+
+# 3. Fetch the public customer checkout payload (no auth required)
+curl http://localhost:4000/api/v1/invoices/public/<REFERENCE_FROM_STEP_2>
+
+# 4. Check live Horizon listener cursor status
+curl http://localhost:4000/health/listener
+```
+
+### One-Click Deployment (Docker / Render)
+This repository includes a production multi-stage [Dockerfile](./Dockerfile) and a [render.yaml](./render.yaml) Blueprint (PostgreSQL + API Web Service + Background Worker) for instant Stellar Testnet deployment.
 
 ---
 
