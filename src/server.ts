@@ -1,19 +1,19 @@
 /**
  * @file src/server.ts
  * @summary HTTP REST API Express application factory and server entrypoint.
- * 
+ *
  * Purpose:
  *   [Step 39] Initializes Express application with global security, CORS, JSON body parsing,
  *   structured HTTP logging (pino-http), baseline health endpoints, API routes, and centralized
  *   error-handling middleware.
- * 
+ *
  * Inputs:
  *   - envConfig from config/env.ts, Prisma lifecycle helpers from config/prisma.ts.
- * 
+ *
  * Outputs:
  *   - createApp(): Configured Express application ready for HTTP serving or integration tests.
  *   - startServer(): Starts HTTP listener on API_HOST:API_PORT with graceful shutdown hooks.
- * 
+ *
  * Interacting Modules:
  *   - Mounts routes from modules/*.
  *   - Uses middleware/errorHandler.middleware.ts, auth.middleware.ts, utils/logger.util.ts.
@@ -41,6 +41,8 @@ import { DashboardServiceDeps } from './modules/dashboard/dashboard.controller.j
 import { createDashboardRouter } from './modules/dashboard/dashboard.routes.js';
 import { PaymentsServiceDeps } from './modules/payments/payments.controller.js';
 import { createPaymentsRouter } from './modules/payments/payments.routes.js';
+import { WebhooksServiceDeps } from './modules/webhooks/webhooks.controller.js';
+import { createWebhooksRouter } from './modules/webhooks/webhooks.routes.js';
 import { getListenerHealthStatus } from './stellar/listener/listener.service.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.middleware.js';
 
@@ -51,6 +53,7 @@ export interface CreateAppOptions {
   invoicesService?: InvoicesServiceDeps;
   dashboardService?: DashboardServiceDeps;
   paymentsService?: PaymentsServiceDeps;
+  webhooksService?: WebhooksServiceDeps;
   publicRateLimiter?: RequestHandler;
   getListenerHealth?: () => Promise<Record<string, unknown>>;
   registerRoutes?: (app: Express) => void;
@@ -77,7 +80,10 @@ export function createApp(options: CreateAppOptions = {}): Express {
   const corsOrigin =
     rawCorsOrigin === '*'
       ? true
-      : rawCorsOrigin.split(',').map((origin) => origin.trim()).filter(Boolean);
+      : rawCorsOrigin
+          .split(',')
+          .map((origin) => origin.trim())
+          .filter(Boolean);
 
   app.use(
     cors({
@@ -125,7 +131,10 @@ export function createApp(options: CreateAppOptions = {}): Express {
   app.get('/openapi.json', (_req: Request, res: Response, next) => {
     try {
       const specPath = path.resolve(process.cwd(), 'docs/openapi.json');
-      const spec = JSON.parse(fs.readFileSync(specPath, 'utf8')) as Record<string, unknown>;
+      const spec = JSON.parse(fs.readFileSync(specPath, 'utf8')) as Record<
+        string,
+        unknown
+      >;
       res.status(200).json(spec);
     } catch (err) {
       next(err);
@@ -193,6 +202,13 @@ export function createApp(options: CreateAppOptions = {}): Express {
     createPaymentsRouter({
       authProvider: options.authProvider,
       paymentsService: options.paymentsService,
+    }),
+  );
+  app.use(
+    '/api/v1/webhooks',
+    createWebhooksRouter({
+      authProvider: options.authProvider,
+      webhooksService: options.webhooksService,
     }),
   );
 

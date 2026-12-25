@@ -1,15 +1,15 @@
 /**
  * @file src/schemas/index.ts
  * @summary Zod validation schemas for API request validation and payload verification.
- * 
+ *
  * Purpose:
  *   Provides runtime validation schemas for invoices, merchant setup, customer profiles,
  *   and Stellar address formats (G... 56 chars).
- * 
+ *
  * Inputs / Outputs:
  *   - Inputs: Unvalidated raw JSON or request bodies.
  *   - Outputs: Parsed, type-safe validated DTOs or Zod validation errors.
- * 
+ *
  * Interacting Modules:
  *   - Used by src/middleware/validate.middleware.ts for request body validation.
  *   - Used by controllers across modules (invoices, merchants, customers).
@@ -18,11 +18,14 @@
 import { z } from 'zod';
 import { isValidStellarAddress } from '../utils/stellarAddress.util.js';
 import { toDecimal } from '../utils/amount.util.js';
-import { INVOICE_STATUSES } from '../types/index.js';
+import { INVOICE_STATUSES, WEBHOOK_EVENT_TYPES } from '../types/index.js';
 
 export const StellarAddressSchema = z
   .string()
-  .regex(/^G[A-Z2-7]{55}$/, 'Invalid Stellar public address format (must start with G and be 56 characters)')
+  .regex(
+    /^G[A-Z2-7]{55}$/,
+    'Invalid Stellar public address format (must start with G and be 56 characters)',
+  )
   .refine(isValidStellarAddress, 'Invalid Stellar public address checksum');
 
 export const UuidParamSchema = z.object({
@@ -38,7 +41,10 @@ export const InvoiceItemSchema = z.object({
   quantity: z.number().int().positive('Line item quantity must be a positive integer'),
   unitPrice: z
     .string()
-    .regex(/^\d+(\.\d{1,7})?$/, 'Unit price must be a valid decimal string with up to 7 decimal places')
+    .regex(
+      /^\d+(\.\d{1,7})?$/,
+      'Unit price must be a valid decimal string with up to 7 decimal places',
+    )
     .refine((val) => toDecimal(val).gt(0), 'Unit price must be greater than 0'),
 });
 
@@ -47,7 +53,10 @@ export const CreateInvoiceSchema = z
     customerId: z.string().uuid().optional(),
     amount: z
       .string()
-      .regex(/^\d+(\.\d{1,7})?$/, 'Amount must be a valid decimal string with up to 7 decimal places')
+      .regex(
+        /^\d+(\.\d{1,7})?$/,
+        'Amount must be a valid decimal string with up to 7 decimal places',
+      )
       .refine((val) => toDecimal(val).gt(0), 'Invoice amount must be greater than 0'),
     assetCode: z
       .string()
@@ -110,10 +119,23 @@ export type ListInvoicesQueryInput = z.infer<typeof ListInvoicesQuerySchema>;
 export type CreateInvoiceInput = z.infer<typeof CreateInvoiceSchema>;
 
 export const PaymentRecordSchema = z.object({
-  txHash: z.string().regex(/^[0-9a-fA-F]{64}$/, 'Stellar transaction hash must be 64 hexadecimal characters'),
-  operationIndex: z.number().int().nonnegative('Operation index must be a non-negative integer'),
+  txHash: z
+    .string()
+    .regex(
+      /^[0-9a-fA-F]{64}$/,
+      'Stellar transaction hash must be 64 hexadecimal characters',
+    ),
+  operationIndex: z
+    .number()
+    .int()
+    .nonnegative('Operation index must be a non-negative integer'),
   senderAddress: StellarAddressSchema,
-  amount: z.string().regex(/^\d+(\.\d{1,7})?$/, 'Amount must be a valid decimal string with up to 7 decimal places'),
+  amount: z
+    .string()
+    .regex(
+      /^\d+(\.\d{1,7})?$/,
+      'Amount must be a valid decimal string with up to 7 decimal places',
+    ),
   assetCode: z.string().min(1).max(12),
   assetIssuer: StellarAddressSchema.optional().nullable(),
   memoReceived: z.string().max(28).optional().nullable(),
@@ -127,3 +149,28 @@ export const AssignPaymentSchema = z.object({
 
 export type AssignPaymentInput = z.infer<typeof AssignPaymentSchema>;
 
+export const CreateWebhookSchema = z.object({
+  url: z
+    .string()
+    .trim()
+    .url('Webhook URL must be a valid URL')
+    .max(2048, 'Webhook URL must not exceed 2048 characters'),
+  events: z
+    .array(z.enum(WEBHOOK_EVENT_TYPES))
+    .min(1, 'At least one webhook event type is required')
+    .transform((events) => Array.from(new Set(events))),
+  description: z.string().trim().max(255).optional(),
+  secret: z
+    .string()
+    .min(16, 'Webhook signing secret must be at least 16 characters')
+    .max(256, 'Webhook signing secret must not exceed 256 characters')
+    .optional(),
+});
+
+export const TestWebhookSchema = z.object({
+  endpointId: z.string().uuid('Invalid webhook endpoint UUID').optional(),
+  eventType: z.enum(WEBHOOK_EVENT_TYPES).default('invoice.paid'),
+});
+
+export type CreateWebhookInput = z.infer<typeof CreateWebhookSchema>;
+export type TestWebhookInput = z.infer<typeof TestWebhookSchema>;
