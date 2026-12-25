@@ -4,14 +4,15 @@
  * 
  * Purpose:
  *   [Step 63] Defines the immutable input contract and deterministic output structure
- *   for pure payment evaluation against candidate invoices.
+ *   for pure payment evaluation against candidate invoices, including SEP-0023 muxed
+ *   account routing with memo fallback.
  * 
  * Inputs:
  *   - Invoice candidate and incoming normalized payment details.
  * 
  * Outputs:
- *   - MatcherEvaluationResult describing match outcome, new invoice status, totals,
- *     manual review flags, and audit notes.
+ *   - MatcherEvaluationResult describing match outcome, routing strategy, new invoice
+ *     status, totals, manual review flags, and audit notes.
  * 
  * Interacting Modules:
  *   - Consumed by matcher.service.ts, listener.service.ts, and test/matcher.test.ts.
@@ -19,9 +20,12 @@
 
 import { InvoiceStatus, PaymentMatchResult } from '../../types/index.js';
 
+export type PaymentMatchStrategy = 'muxed_id' | 'memo';
+
 export interface MatcherInvoiceCandidate {
   id: string;
   reference: string;
+  muxedId?: string | null;
   amount: string; // 7-decimal string
   amountPaid: string; // 7-decimal string
   assetCode: string;
@@ -38,11 +42,13 @@ export interface MatcherPaymentInput {
   assetCode: string;
   assetIssuer?: string | null;
   memoReceived?: string | null;
+  muxedIdReceived?: string | null;
   timestamp: Date;
 }
 
 export interface MatcherEvaluationResult {
   matchResult: PaymentMatchResult;
+  matchedBy?: PaymentMatchStrategy;
   invoiceId?: string;
   newInvoiceStatus?: InvoiceStatus;
   newTotalPaid?: string;

@@ -5,23 +5,27 @@
  * Purpose:
  *   Evaluates incoming Stellar payments against candidate invoices as a deterministic,
  *   side-effect-free pure function using Decimal.js precision.
+ *   Supports SEP-0023 muxed account routing (matching by muxed ID first) with automatic
+ *   fallback to transaction memo reference matching.
  * 
  * Inputs:
  *   - Candidate invoice (or null) and incoming MatcherPaymentInput.
  * 
  * Outputs:
- *   - MatcherEvaluationResult (matchResult, newInvoiceStatus, newTotalPaid, review flags, notes).
+ *   - MatcherEvaluationResult (matchResult, matchedBy, newInvoiceStatus, newTotalPaid, review flags, notes).
  * 
  * Interacting Modules:
  *   - Consumes amount.util.ts for zero-drift Decimal math.
+ *   - Consumes muxedAccount.util.ts for deterministic muxed ID normalization/derivation.
  *   - Consumed by stellar/listener/listener.service.ts and stellar/reconciler/reconciler.service.ts.
- *   - Tested by test/matcher.test.ts.
+ *   - Tested by test/matcher.test.ts and test/muxedAccount.test.ts.
  */
 
 import {
   MatcherEvaluationResult,
   MatcherInvoiceCandidate,
   MatcherPaymentInput,
+  PaymentMatchStrategy,
 } from './matcher.types.js';
 import {
   addAmounts,
@@ -31,6 +35,11 @@ import {
   isLessThan,
   toDecimal,
 } from '../../utils/amount.util.js';
+import {
+  deriveMuxedIdFromReference,
+  isValidMuxedId,
+  normalizeMuxedId,
+} from '../../utils/muxedAccount.util.js';
 
 /**
  * Rule 5 (Step 68): Computes exact remaining balance and cumulative total paid
@@ -54,16 +63,39 @@ export function computePaymentBalances(
 }
 
 /**
+ * Resolves the expected 64-bit muxed ID for a candidate invoice:
+ * prefers an explicit `invoice.muxedId`, falling back to deterministic derivation from `invoice.reference`.
+ */
+function resolveExpectedInvoiceMuxedId(invoice: MatcherInvoiceCandidate): string | null {
+  if (invoice.muxedId !== undefined && invoice.muxedId !== null && invoice.muxedId.trim() !== '') {
+    return isValidMuxedId(invoice.muxedId) ? normalizeMuxedId(invoice.muxedId) : null;
+  }
+  const ref = invoice.reference?.trim() ?? '';
+  return ref !== '' ? deriveMuxedIdFromReference(ref) : null;
+}
+
+/**
  * Pure payment evaluation engine.
  * Evaluates incoming payment against a candidate invoice without side effects.
+ *
+ * Routing priority:
+ * 1. SEP-0023 muxed ID (`payment.muxedIdReceived`) matched against the invoice's muxed ID.
+ *    Allows omitted memos or arbitrary customer notes in the transaction memo.
+ * 2. Fallback to transaction memo (`payment.memoReceived`) matched case-insensitively
+ *    against `invoice.reference`.
  */
 export function evaluatePayment(
   invoice: MatcherInvoiceCandidate | null,
   payment: MatcherPaymentInput,
 ): MatcherEvaluationResult {
-  // Rule 1 (Step 64): Missing or empty memo yields NO_MEMO
+  const rawMuxedId = payment.muxedIdReceived?.trim() ?? '';
+  const normalizedMuxedId = rawMuxedId !== '' && isValidMuxedId(rawMuxedId)
+    ? normalizeMuxedId(rawMuxedId)
+    : '';
   const normalizedMemo = payment.memoReceived?.trim() ?? '';
-  if (normalizedMemo === '') {
+
+  // Rule 1 (Step 64): Missing both muxed routing ID and memo yields NO_MEMO
+  if (normalizedMuxedId === '' && normalizedMemo === '') {
     return {
       matchResult: 'NO_MEMO',
       isTerminalMatch: false,
@@ -72,13 +104,35 @@ export function evaluatePayment(
     };
   }
 
-  // Rule 2 (Step 65): No matching invoice or memo mismatch yields UNKNOWN
-  if (!invoice || normalizedMemo.toUpperCase() !== invoice.reference.trim().toUpperCase()) {
+  // Rule 2 (Step 65): Route by muxed ID first, falling back to memo reference
+  let matchedBy: PaymentMatchStrategy | undefined;
+
+  if (invoice && normalizedMuxedId !== '') {
+    const expectedMuxedId = resolveExpectedInvoiceMuxedId(invoice);
+    if (expectedMuxedId !== null && expectedMuxedId === normalizedMuxedId) {
+      matchedBy = 'muxed_id';
+    }
+  }
+
+  if (!matchedBy && invoice && normalizedMemo !== '') {
+    if (normalizedMemo.toUpperCase() === invoice.reference.trim().toUpperCase()) {
+      matchedBy = 'memo';
+    }
+  }
+
+  if (!invoice || !matchedBy) {
+    const note =
+      normalizedMuxedId !== '' && normalizedMemo === ''
+        ? `Muxed ID "${normalizedMuxedId}" does not match any known invoice.`
+        : normalizedMuxedId !== ''
+          ? `Muxed ID "${normalizedMuxedId}" and memo "${normalizedMemo}" do not match any known invoice reference.`
+          : `Memo "${normalizedMemo}" does not match any known invoice reference.`;
+
     return {
       matchResult: 'UNKNOWN',
       isTerminalMatch: false,
       requiresManualReview: true,
-      notes: `Memo "${normalizedMemo}" does not match any known invoice reference.`,
+      notes: note,
     };
   }
 
@@ -88,6 +142,7 @@ export function evaluatePayment(
   if (paymentAssetCode !== invoiceAssetCode) {
     return {
       matchResult: 'WRONG_ASSET',
+      matchedBy,
       invoiceId: invoice.id,
       isTerminalMatch: false,
       requiresManualReview: true,
@@ -103,6 +158,7 @@ export function evaluatePayment(
     if (!expectedIssuer || receivedIssuer !== expectedIssuer) {
       return {
         matchResult: 'WRONG_ASSET',
+        matchedBy,
         invoiceId: invoice.id,
         isTerminalMatch: false,
         requiresManualReview: true,
@@ -114,11 +170,13 @@ export function evaluatePayment(
   // Rule 5 (Step 68): Compute exact Decimal remaining balance and cumulative paid amount
   const balances = computePaymentBalances(invoice, payment.amount);
   const { remaining, paymentDec, formattedNewTotalPaid } = balances;
+
   // Rule 10 (Step 73): Payments for cancelled invoices are linked for review,
   // but never settle or mutate the cancelled invoice automatically.
   if (invoice.status === 'CANCELLED') {
     return {
       matchResult: 'MATCHED',
+      matchedBy,
       invoiceId: invoice.id,
       newInvoiceStatus: 'CANCELLED',
       isTerminalMatch: true,
@@ -136,6 +194,7 @@ export function evaluatePayment(
   if (isEqualAmount(paymentDec, remaining)) {
     return {
       matchResult: 'MATCHED',
+      matchedBy,
       invoiceId: invoice.id,
       newInvoiceStatus: 'PAID',
       newTotalPaid: formattedNewTotalPaid,
@@ -152,6 +211,7 @@ export function evaluatePayment(
     const newRemaining = formatStellarAmount(remaining.minus(paymentDec));
     return {
       matchResult: 'UNDERPAID',
+      matchedBy,
       invoiceId: invoice.id,
       newInvoiceStatus: 'PARTIALLY_PAID',
       newTotalPaid: formattedNewTotalPaid,
@@ -167,6 +227,7 @@ export function evaluatePayment(
   const excessAmount = formatStellarAmount(paymentDec.minus(remaining));
   return {
     matchResult: 'OVERPAID',
+    matchedBy,
     invoiceId: invoice.id,
     newInvoiceStatus: 'OVERPAID',
     newTotalPaid: formattedNewTotalPaid,

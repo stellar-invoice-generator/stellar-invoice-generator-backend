@@ -25,6 +25,8 @@ import { envConfig } from '../../config/env.js';
 import { prisma } from '../../config/prisma.js';
 import { InvoiceStatus } from '../../types/index.js';
 import { formatStellarAmount } from '../../utils/amount.util.js';
+import { deriveMuxedAddress, isValidMuxedId } from '../../utils/muxedAccount.util.js';
+import { isValidStellarAddress } from '../../utils/stellarAddress.util.js';
 import { logger } from '../../utils/logger.util.js';
 import { getChainReader } from '../chainReader/index.js';
 import { IChainReader, NormalizedChainPayment } from '../chainReader/chainReader.interface.js';
@@ -80,29 +82,71 @@ export async function isPaymentAlreadyProcessed(
 }
 
 /**
- * Step 86: Resolves the candidate Invoice by memo reference (if present) and wires
- * the normalized on-chain payment into the pure MatcherService evaluatePayment().
+ * Step 86: Resolves the candidate Invoice by SEP-0023 muxed destination first
+ * (when destinationMuxedId is present), falling back to memo reference lookup,
+ * and wires the normalized on-chain payment into the pure MatcherService evaluatePayment().
  */
 export async function evaluateIncomingPayment(
   payment: NormalizedChainPayment,
   client: Pick<typeof prisma, 'invoice'> = prisma,
 ): Promise<MatcherEvaluationResult> {
   const normalizedMemo = payment.memo?.trim() ?? '';
+  const normalizedMuxedId = payment.destinationMuxedId?.trim() ?? '';
   let candidate: MatcherInvoiceCandidate | null = null;
 
-  if (normalizedMemo !== '') {
+  const invoiceSelect = {
+    id: true,
+    reference: true,
+    amount: true,
+    amountPaid: true,
+    assetCode: true,
+    assetIssuer: true,
+    status: true,
+    dueDate: true,
+  } as const;
+
+  // Priority 1: Resolve candidate invoice by SEP-0023 muxed destination address
+  if (
+    normalizedMuxedId !== '' &&
+    isValidMuxedId(normalizedMuxedId) &&
+    typeof client.invoice.findFirst === 'function'
+  ) {
+    let muxedAddress = payment.destinationMuxedAddress?.trim() ?? '';
+    if (!muxedAddress && isValidStellarAddress(payment.destinationAddress)) {
+      muxedAddress = deriveMuxedAddress(payment.destinationAddress, normalizedMuxedId);
+    }
+
+    if (muxedAddress) {
+      const muxedInvoice = await client.invoice.findFirst({
+        where: {
+          paymentLink: {
+            contains: `destination=${muxedAddress}`,
+          },
+        },
+        select: invoiceSelect,
+      });
+
+      if (muxedInvoice) {
+        candidate = {
+          id: muxedInvoice.id,
+          reference: muxedInvoice.reference,
+          muxedId: normalizedMuxedId,
+          amount: formatStellarAmount(muxedInvoice.amount.toString()),
+          amountPaid: formatStellarAmount(muxedInvoice.amountPaid.toString()),
+          assetCode: muxedInvoice.assetCode,
+          assetIssuer: muxedInvoice.assetIssuer,
+          status: muxedInvoice.status as InvoiceStatus,
+          dueDate: muxedInvoice.dueDate,
+        };
+      }
+    }
+  }
+
+  // Priority 2: Fall back to invoice reference lookup via transaction memo
+  if (!candidate && normalizedMemo !== '') {
     const invoiceRecord = await client.invoice.findUnique({
       where: { reference: normalizedMemo.toUpperCase() },
-      select: {
-        id: true,
-        reference: true,
-        amount: true,
-        amountPaid: true,
-        assetCode: true,
-        assetIssuer: true,
-        status: true,
-        dueDate: true,
-      },
+      select: invoiceSelect,
     });
 
     if (invoiceRecord) {
@@ -127,6 +171,7 @@ export async function evaluateIncomingPayment(
     assetCode: payment.assetCode,
     assetIssuer: payment.assetIssuer ?? null,
     memoReceived: payment.memo ?? null,
+    muxedIdReceived: normalizedMuxedId !== '' ? normalizedMuxedId : null,
     timestamp: payment.timestamp,
   };
 
