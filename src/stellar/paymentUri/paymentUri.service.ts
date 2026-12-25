@@ -7,13 +7,14 @@
  *   (supported by Freighter, LOBSTR, xBull, and Stellar ecosystem wallets).
  *   [Step 29] Supports non-native assets (`asset_code` and `asset_issuer`), with strict
  *   validation of asset codes (1-12 alphanumeric characters) and issuer public keys.
- *   Encodes destination address, exact 7-decimal amount, and 28-byte text memo.
+ *   Supports optional SEP-0023 muxed account destinations (M...) via `muxedId` or direct
+ *   muxed address input, freeing transaction memos for customer notes.
  * 
  * Inputs:
- *   - BuildPaymentUriParams: destination, amount, memo, assetCode, assetIssuer, msg, networkPassphrase.
+ *   - BuildPaymentUriParams: destination, amount, muxedId, memo, assetCode, assetIssuer, msg, networkPassphrase.
  * 
  * Outputs:
- *   - Formatted SEP-7 URI string: `web+stellar:pay?destination=G...&amount=...&memo=...&memo_type=MEMO_TEXT`.
+ *   - Formatted SEP-7 URI string: `web+stellar:pay?destination=G...|M...&amount=...&memo=...&memo_type=MEMO_TEXT`.
  *   - Parsed SEP-7 URI object for inspection and verification.
  * 
  * Interacting Modules:
@@ -22,6 +23,12 @@
  */
 
 import { assertValidStellarAddress } from '../../utils/stellarAddress.util.js';
+import {
+  decodeMuxedAddress,
+  deriveMuxedAddress,
+  isValidMuxedAddress,
+  MuxedIdInput,
+} from '../../utils/muxedAccount.util.js';
 import { formatStellarAmount, toDecimal } from '../../utils/amount.util.js';
 import { STELLAR_MAX_MEMO_BYTES } from '../../utils/reference.util.js';
 import { getOfficialUsdcIssuer } from '../../config/stellar.js';
@@ -29,6 +36,7 @@ import { getOfficialUsdcIssuer } from '../../config/stellar.js';
 export interface BuildPaymentUriParams {
   destination: string;
   amount: string | number;
+  muxedId?: MuxedIdInput;
   memo?: string;
   memoType?: 'MEMO_TEXT' | 'MEMO_ID' | 'MEMO_HASH' | 'MEMO_RETURN';
   assetCode?: string;
@@ -40,6 +48,8 @@ export interface BuildPaymentUriParams {
 export interface ParsedPaymentUri {
   operation: 'pay';
   destination: string;
+  baseDestination?: string;
+  muxedId?: string;
   amount?: string;
   assetCode: string;
   assetIssuer?: string | null;
@@ -55,12 +65,13 @@ export const SEP7_PAY_PREFIX = 'web+stellar:pay';
  * Step 28: Builds a SEP-7 compliant payment URI for native XLM payments.
  * For native XLM, asset_code and asset_issuer are omitted per SEP-7 specification.
  * 
- * @param params Destination, amount, and optional memo/msg
+ * @param params Destination, amount, and optional muxedId/memo/msg
  * @returns Fully formatted SEP-7 URI string
  */
 export function buildNativePaymentUri(params: {
   destination: string;
   amount: string | number;
+  muxedId?: MuxedIdInput;
   memo?: string;
   msg?: string;
   networkPassphrase?: string;
@@ -76,7 +87,7 @@ export function buildNativePaymentUri(params: {
  * Step 29: Builds a SEP-7 compliant payment URI for non-native assets (e.g. USDC, EURC).
  * Enforces that asset_code is 1-12 alphanumeric characters and asset_issuer is a valid G... address.
  * 
- * @param params Destination, amount, assetCode, assetIssuer, and optional memo/msg
+ * @param params Destination, amount, assetCode, assetIssuer, and optional muxedId/memo/msg
  * @returns Fully formatted SEP-7 URI string with asset_code and asset_issuer query params
  */
 export function buildAssetPaymentUri(params: {
@@ -84,6 +95,7 @@ export function buildAssetPaymentUri(params: {
   amount: string | number;
   assetCode: string;
   assetIssuer: string;
+  muxedId?: MuxedIdInput;
   memo?: string;
   memoType?: 'MEMO_TEXT' | 'MEMO_ID' | 'MEMO_HASH' | 'MEMO_RETURN';
   msg?: string;
@@ -96,12 +108,13 @@ export function buildAssetPaymentUri(params: {
  * Step 29: Helper to build an official USDC payment URI for the active or requested network.
  * Automatically resolves the official Circle USDC issuer address.
  * 
- * @param params Destination, amount, memo, msg, and optional network
+ * @param params Destination, amount, optional muxedId, memo, msg, and network
  * @returns Formatted SEP-7 URI for official USDC payment
  */
 export function buildUsdcPaymentUri(params: {
   destination: string;
   amount: string | number;
+  muxedId?: MuxedIdInput;
   memo?: string;
   msg?: string;
   network?: string;
@@ -119,11 +132,13 @@ export function buildUsdcPaymentUri(params: {
  * Builds a standardized SEP-7 payment URI with rigorous validation.
  * 
  * Rules enforced:
- * 1. destination must be a valid 56-char Stellar public key (G...); secret seeds are rejected.
- * 2. amount must be strictly positive and formatted to at most 7 decimal places.
- * 3. memo must not exceed 28 bytes UTF-8 when memoType is MEMO_TEXT.
- * 4. asset_code and asset_issuer are omitted for native XLM.
- * 5. For non-native assets, asset_code must be 1-12 alphanumeric chars and asset_issuer must be valid G... key.
+ * 1. destination must be a valid 56-char Stellar public key (G...) or a valid 69-char SEP-0023
+ *    muxed account address (M...); secret seeds are always rejected.
+ * 2. When muxedId is provided alongside a G... destination, derives the corresponding M... address.
+ * 3. amount must be strictly positive and formatted to at most 7 decimal places.
+ * 4. memo must not exceed 28 bytes UTF-8 when memoType is MEMO_TEXT.
+ * 5. asset_code and asset_issuer are omitted for native XLM.
+ * 6. For non-native assets, asset_code must be 1-12 alphanumeric chars and asset_issuer must be valid G... key.
  * 
  * @param params Payment URI parameters
  * @returns Formatted `web+stellar:pay?...` URI string
@@ -132,6 +147,7 @@ export function buildPaymentUri(params: BuildPaymentUriParams): string {
   const {
     destination,
     amount,
+    muxedId,
     memo,
     memoType = 'MEMO_TEXT',
     assetCode,
@@ -140,8 +156,20 @@ export function buildPaymentUri(params: BuildPaymentUriParams): string {
     networkPassphrase,
   } = params;
 
-  // 1. Validate destination address
-  assertValidStellarAddress(destination, 'Payment destination');
+  // 1. Validate destination address (supports G... base accounts and SEP-0023 M... muxed accounts)
+  let resolvedDestination: string;
+  if (isValidMuxedAddress(destination)) {
+    if (muxedId !== undefined) {
+      throw new Error(
+        'Cannot specify muxedId when destination is already a SEP-0023 muxed address (M...).',
+      );
+    }
+    resolvedDestination = destination;
+  } else {
+    assertValidStellarAddress(destination, 'Payment destination');
+    resolvedDestination =
+      muxedId !== undefined ? deriveMuxedAddress(destination, muxedId) : destination;
+  }
 
   // 2. Validate and format amount
   const decAmount = toDecimal(amount);
@@ -169,7 +197,7 @@ export function buildPaymentUri(params: BuildPaymentUriParams): string {
   // 4. Build query parameters in canonical order
   const queryParts: string[] = [];
 
-  queryParts.push(`destination=${encodeURIComponent(destination)}`);
+  queryParts.push(`destination=${encodeURIComponent(resolvedDestination)}`);
   queryParts.push(`amount=${encodeURIComponent(formattedAmount)}`);
 
   // Step 29: Non-native asset encoding and validation
@@ -214,6 +242,7 @@ export function buildPaymentUri(params: BuildPaymentUriParams): string {
 
 /**
  * Parses a SEP-7 URI string into structured fields for validation and testing.
+ * When destination is a SEP-0023 muxed address (M...), also populates baseDestination and muxedId.
  * 
  * @param uri Candidate SEP-7 URI string
  * @returns ParsedPaymentUri object
@@ -234,7 +263,7 @@ export function parsePaymentUri(uri: string): ParsedPaymentUri {
   const rawAssetCode = searchParams.get('asset_code');
   const assetIssuer = searchParams.get('asset_issuer');
 
-  return {
+  const parsed: ParsedPaymentUri = {
     operation: 'pay',
     destination,
     amount: searchParams.get('amount') ?? undefined,
@@ -245,4 +274,12 @@ export function parsePaymentUri(uri: string): ParsedPaymentUri {
     msg: searchParams.get('msg') ?? undefined,
     networkPassphrase: searchParams.get('network_passphrase') ?? undefined,
   };
+
+  if (isValidMuxedAddress(destination)) {
+    const decoded = decodeMuxedAddress(destination);
+    parsed.baseDestination = decoded.baseAddress;
+    parsed.muxedId = decoded.muxedId;
+  }
+
+  return parsed;
 }

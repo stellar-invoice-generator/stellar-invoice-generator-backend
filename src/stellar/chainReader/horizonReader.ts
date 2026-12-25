@@ -4,8 +4,9 @@
  * 
  * Purpose:
  *   [Step 77] Initializes @stellar/stellar-sdk Horizon.Server from envConfig.HORIZON_URL.
- *   Connects to Horizon REST & SSE APIs to stream payments, extract transaction memos,
- *   and normalize incoming payment operations into NormalizedChainPayment records.
+ *   Connects to Horizon REST & SSE APIs to stream payments, extract transaction memos
+ *   and SEP-0023 muxed destination metadata (to_muxed / to_muxed_id), and normalize
+ *   incoming payment operations into NormalizedChainPayment records.
  * 
  * Inputs:
  *   - Horizon URL from config/env.ts (or constructor injection), account public address, and cursor.
@@ -23,7 +24,16 @@ import { Horizon } from '@stellar/stellar-sdk';
 import { envConfig } from '../../config/env.js';
 import { formatStellarAmount, toDecimal } from '../../utils/amount.util.js';
 import { logger } from '../../utils/logger.util.js';
-import { assertValidStellarAddress } from '../../utils/stellarAddress.util.js';
+import {
+  decodeMuxedAddress,
+  deriveMuxedAddress,
+  isValidMuxedAddress,
+  normalizeMuxedId,
+} from '../../utils/muxedAccount.util.js';
+import {
+  assertValidStellarAddress,
+  isValidStellarAddress,
+} from '../../utils/stellarAddress.util.js';
 import {
   IChainReader,
   NormalizedChainPayment,
@@ -53,7 +63,11 @@ export interface HorizonPaymentOperationLike {
   transaction_successful?: boolean;
   created_at: string;
   from: string;
+  from_muxed?: string;
+  from_muxed_id?: string | number | bigint;
   to: string;
+  to_muxed?: string;
+  to_muxed_id?: string | number | bigint;
   amount: string;
   asset_type: string;
   asset_code?: string;
@@ -62,6 +76,12 @@ export interface HorizonPaymentOperationLike {
   ledger?: number | string;
   transaction_attr?: HorizonTransactionLike;
   transaction?: () => Promise<HorizonTransactionLike>;
+}
+
+export interface ExtractedMuxedDestination {
+  baseDestinationAddress: string;
+  destinationMuxedAddress: string | null;
+  destinationMuxedId: string | null;
 }
 
 /**
@@ -122,6 +142,79 @@ export function extractLedgerSequence(record: HorizonPaymentOperationLike): stri
     }
   }
   return '0';
+}
+
+/**
+ * Extracts SEP-0023 muxed destination metadata (`to_muxed_id` and `to_muxed`)
+ * from a Horizon payment operation record.
+ *
+ * Resolution order:
+ * 1. Explicit `to_muxed_id` (normalized uint64 string), paired with valid `to_muxed` or derived M... address.
+ * 2. Valid `to_muxed` M... address decoded via @stellar/stellar-sdk MuxedAccount.
+ * 3. Defensive fallback if `to` itself is an M... muxed address.
+ */
+export function extractDestinationMuxedInfo(
+  record: HorizonPaymentOperationLike,
+): ExtractedMuxedDestination {
+  let baseDestinationAddress = record.to;
+
+  if (isValidMuxedAddress(record.to)) {
+    const decoded = decodeMuxedAddress(record.to);
+    return {
+      baseDestinationAddress: decoded.baseAddress,
+      destinationMuxedAddress: decoded.muxedAddress,
+      destinationMuxedId: decoded.muxedId,
+    };
+  }
+
+  if (
+    record.to_muxed_id !== undefined &&
+    record.to_muxed_id !== null &&
+    String(record.to_muxed_id).trim() !== ''
+  ) {
+    try {
+      const normalizedId = normalizeMuxedId(record.to_muxed_id);
+      let muxedAddress: string | null = null;
+
+      if (isValidMuxedAddress(record.to_muxed)) {
+        muxedAddress = record.to_muxed;
+        const decoded = decodeMuxedAddress(record.to_muxed);
+        if (!isValidStellarAddress(baseDestinationAddress)) {
+          baseDestinationAddress = decoded.baseAddress;
+        }
+      } else if (isValidStellarAddress(baseDestinationAddress)) {
+        muxedAddress = deriveMuxedAddress(baseDestinationAddress, normalizedId);
+      }
+
+      return {
+        baseDestinationAddress,
+        destinationMuxedAddress: muxedAddress,
+        destinationMuxedId: normalizedId,
+      };
+    } catch (err) {
+      logger.warn(
+        { err, txHash: record.transaction_hash, toMuxedId: record.to_muxed_id },
+        'Ignoring malformed to_muxed_id on Horizon payment operation',
+      );
+    }
+  }
+
+  if (isValidMuxedAddress(record.to_muxed)) {
+    const decoded = decodeMuxedAddress(record.to_muxed);
+    return {
+      baseDestinationAddress: isValidStellarAddress(baseDestinationAddress)
+        ? baseDestinationAddress
+        : decoded.baseAddress,
+      destinationMuxedAddress: decoded.muxedAddress,
+      destinationMuxedId: decoded.muxedId,
+    };
+  }
+
+  return {
+    baseDestinationAddress,
+    destinationMuxedAddress: null,
+    destinationMuxedId: null,
+  };
 }
 
 export interface ExtractedMemoInfo {
@@ -209,7 +302,8 @@ export async function resolveTransactionMemo(
 }
 
 /**
- * Step 78: Normalizes a raw Horizon payment operation into a NormalizedChainPayment.
+ * Step 78: Normalizes a raw Horizon payment operation into a NormalizedChainPayment,
+ * including optional SEP-0023 muxed destination metadata (`to_muxed` / `to_muxed_id`).
  */
 export function normalizeHorizonPayment(
   record: HorizonPaymentOperationLike,
@@ -218,12 +312,13 @@ export function normalizeHorizonPayment(
   const isNative = record.asset_type === 'native';
   const assetCode = isNative ? 'XLM' : (record.asset_code ?? '').trim().toUpperCase();
   const assetIssuer = isNative ? null : (record.asset_issuer ?? null);
+  const muxedInfo = extractDestinationMuxedInfo(record);
 
-  return {
+  const normalized: NormalizedChainPayment = {
     txHash: record.transaction_hash,
     operationIndex: extractOperationIndex(record),
     senderAddress: record.from,
-    destinationAddress: record.to,
+    destinationAddress: muxedInfo.baseDestinationAddress,
     amount: formatStellarAmount(toDecimal(record.amount)),
     assetCode,
     assetIssuer,
@@ -233,6 +328,13 @@ export function normalizeHorizonPayment(
     timestamp: new Date(record.created_at),
     pagingToken: record.paging_token,
   };
+
+  if (muxedInfo.destinationMuxedId !== null) {
+    normalized.destinationMuxedId = muxedInfo.destinationMuxedId;
+    normalized.destinationMuxedAddress = muxedInfo.destinationMuxedAddress;
+  }
+
+  return normalized;
 }
 
 /**

@@ -12,7 +12,8 @@
  * 
  * Outputs:
  *   - NormalizedChainPayment objects with transaction hashes, operation indexes, memos,
- *     assets, 7-decimal amounts, ledger sequences, and paging tokens.
+ *     SEP-0023 muxed destination metadata, assets, 7-decimal amounts, ledger sequences,
+ *     and paging tokens.
  * 
  * Interacting Modules:
  *   - Implemented by horizonReader.ts and rpcReader.ts.
@@ -26,6 +27,8 @@ export interface NormalizedChainPayment {
   operationIndex: number;
   senderAddress: string;
   destinationAddress: string;
+  destinationMuxedAddress?: string | null;
+  destinationMuxedId?: string | null;
   amount: string; // 7-decimal string representation
   assetCode: string; // 'XLM' or token code
   assetIssuer?: string | null;
