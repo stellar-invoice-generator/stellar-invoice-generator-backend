@@ -1,7 +1,7 @@
 /**
  * @file src/worker.ts
  * @summary Background worker process entry point (Listener, Reconciler, Maintenance Jobs).
- * 
+ *
  * Purpose:
  *   [Step 95] Runs independently from the HTTP server process for fault isolation.
  *   - Connects Prisma and starts StellarPaymentListener.
@@ -9,13 +9,13 @@
  *   - Schedules runExpireInvoicesJob() and runRemindersJob() on EXPIRY_JOB_INTERVAL_MS.
  *   [Step 96] Implements graceful shutdown on SIGINT / SIGTERM closing stream subscriptions,
  *   clearing scheduled intervals, and disconnecting Prisma cleanly.
- * 
+ *
  * Inputs:
  *   - envConfig from config/env.ts, Prisma lifecycle hooks, listener, reconciler, and jobs.
- * 
+ *
  * Outputs:
  *   - BackgroundWorker instance managing active stream, timers, and signal teardown.
- * 
+ *
  * Interacting Modules:
  *   - stellar/listener, stellar/reconciler, jobs/expireInvoices.job.ts, jobs/reminders.job.ts.
  */
@@ -24,6 +24,7 @@ import { envConfig } from './config/env.js';
 import { connectPrisma, disconnectPrisma } from './config/prisma.js';
 import { runExpireInvoicesJob } from './jobs/expireInvoices.job.js';
 import { runRemindersJob } from './jobs/reminders.job.js';
+import { runRetryWebhooksJob } from './jobs/retryWebhooks.job.js';
 import { StellarPaymentListener } from './stellar/listener/listener.service.js';
 import { ReconcilerService } from './stellar/reconciler/reconciler.service.js';
 import { logger } from './utils/logger.util.js';
@@ -35,6 +36,7 @@ export interface WorkerDependencies {
   reconciler?: Pick<ReconcilerService, 'runSweep'>;
   expireInvoicesJob?: () => Promise<unknown>;
   remindersJob?: () => Promise<unknown>;
+  retryWebhooksJob?: () => Promise<unknown>;
   reconcilerIntervalMs?: number;
   expiryJobIntervalMs?: number;
 }
@@ -54,6 +56,7 @@ export class BackgroundWorker {
   private readonly reconciler: Pick<ReconcilerService, 'runSweep'>;
   private readonly expireInvoicesJob: () => Promise<unknown>;
   private readonly remindersJob: () => Promise<unknown>;
+  private readonly retryWebhooksJob: () => Promise<unknown>;
   private readonly reconcilerIntervalMs: number;
   private readonly expiryJobIntervalMs: number;
 
@@ -69,8 +72,11 @@ export class BackgroundWorker {
     this.reconciler = deps.reconciler ?? new ReconcilerService();
     this.expireInvoicesJob = deps.expireInvoicesJob ?? (() => runExpireInvoicesJob());
     this.remindersJob = deps.remindersJob ?? (() => runRemindersJob());
-    this.reconcilerIntervalMs = deps.reconcilerIntervalMs ?? envConfig.RECONCILER_INTERVAL_MS;
-    this.expiryJobIntervalMs = deps.expiryJobIntervalMs ?? envConfig.EXPIRY_JOB_INTERVAL_MS;
+    this.retryWebhooksJob = deps.retryWebhooksJob ?? (() => runRetryWebhooksJob());
+    this.reconcilerIntervalMs =
+      deps.reconcilerIntervalMs ?? envConfig.RECONCILER_INTERVAL_MS;
+    this.expiryJobIntervalMs =
+      deps.expiryJobIntervalMs ?? envConfig.EXPIRY_JOB_INTERVAL_MS;
   }
 
   async start(): Promise<void> {
@@ -93,6 +99,9 @@ export class BackgroundWorker {
       });
       this.remindersJob().catch((err: unknown) => {
         logger.error({ err }, 'Scheduled reminders job failed');
+      });
+      this.retryWebhooksJob().catch((err: unknown) => {
+        logger.error({ err }, 'Scheduled retryWebhooks job failed');
       });
     }, this.expiryJobIntervalMs);
 

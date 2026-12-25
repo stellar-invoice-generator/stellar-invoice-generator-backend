@@ -1,15 +1,15 @@
 /**
  * @file src/types/index.ts
  * @summary TypeScript interfaces, domain types, and enums for StellarInvoice backend.
- * 
+ *
  * Purpose:
  *   Defines core domain models, payment matching results, invoice statuses, and Stellar asset definitions.
  *   [Step 14] Aligns 1:1 with Prisma schema enums (InvoiceStatus, PaymentMatchResult, WebhookStatus).
- * 
+ *
  * Inputs / Outputs:
  *   - Inputs: Domain data structures.
  *   - Outputs: Exported TypeScript types and const arrays.
- * 
+ *
  * Interacting Modules:
  *   - Imported by controllers, services, matcher, and chainReader.
  *   - Used in src/schemas for Zod schema type inference.
@@ -37,11 +37,7 @@ export const PAYMENT_MATCH_RESULTS = [
 
 export type PaymentMatchResult = (typeof PAYMENT_MATCH_RESULTS)[number];
 
-export const WEBHOOK_STATUSES = [
-  'PENDING',
-  'DELIVERED',
-  'FAILED',
-] as const;
+export const WEBHOOK_STATUSES = ['PENDING', 'DELIVERED', 'FAILED'] as const;
 
 export type WebhookStatus = (typeof WEBHOOK_STATUSES)[number];
 
@@ -176,4 +172,45 @@ export interface WebhookEventDTO {
   updatedAt: Date;
 }
 
+export const WEBHOOK_EVENT_TYPES = [
+  'invoice.paid',
+  'invoice.partially_paid',
+  'invoice.overpaid',
+  'invoice.expired',
+] as const;
 
+export type WebhookEventType = (typeof WEBHOOK_EVENT_TYPES)[number];
+
+export interface WebhookEndpointDTO {
+  id: string;
+  merchantId: string;
+  url: string;
+  events: WebhookEventType[];
+  secretPreview: string;
+  description?: string | null;
+  active: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface CreatedWebhookEndpointDTO extends WebhookEndpointDTO {
+  signingSecret: string;
+}
+
+export interface CreateWebhookEndpointDTO {
+  url: string;
+  events: WebhookEventType[];
+  description?: string;
+  secret?: string;
+}
+
+export interface WebhookDeliveryMetadata {
+  endpointId: string;
+  url: string;
+  nextRetryAt: string | null;
+  deadLetter: boolean;
+  lastError: string | null;
+  lastStatusCode: number | null;
+  lastAttemptAt: string | null;
+  deliveredAt: string | null;
+}
