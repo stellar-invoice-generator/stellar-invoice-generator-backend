@@ -377,3 +377,236 @@ describe('Step 80, 81 & 83: HorizonChainReader streamPayments & fetchRecentPayme
     });
   });
 });
+
+describe('Issue #14: Stellar Path Payments (Strict Receive & Strict Send)', () => {
+  const eurcIssuer = 'GDHU6WRG4IEQXM5NZ4BMPKOXHW76MZM4Y2IEMFDVXBSDP6SJY4ITNPP2';
+
+  it('normalizes path_payment_strict_receive using dest_asset_* and dest_amount with native XLM source metadata', () => {
+    const strictReceiveOp: HorizonPaymentOperationLike = {
+      type: 'path_payment_strict_receive',
+      paging_token: buildToid(610000, 3, 2),
+      transaction_hash: '7'.repeat(64),
+      transaction_successful: true,
+      created_at: '2026-12-28T01:00:00Z',
+      from: senderAddress,
+      to: accountAddress,
+      dest_asset_type: 'credit_alphanum4',
+      dest_asset_code: 'usdc',
+      dest_asset_issuer: TESTNET_USDC_ISSUER,
+      dest_amount: '150.25',
+      source_asset_type: 'native',
+      source_amount: '1245.5',
+      source_max: '1300',
+      path: [
+        {
+          asset_type: 'credit_alphanum4',
+          asset_code: 'EURC',
+          asset_issuer: eurcIssuer,
+        },
+      ],
+    };
+
+    expect(isSupportedPaymentOperation(strictReceiveOp)).toBe(true);
+
+    const normalized = normalizeHorizonPayment(strictReceiveOp, {
+      memo: 'INV-PATH01',
+      memoType: 'text',
+      ledger: '610000',
+    });
+
+    expect(normalized.amount).toBe('150.2500000');
+    expect(normalized.assetCode).toBe('USDC');
+    expect(normalized.assetIssuer).toBe(TESTNET_USDC_ISSUER);
+    expect(normalized.operationIndex).toBe(1);
+    expect(normalized.sourceAssetCode).toBe('XLM');
+    expect(normalized.sourceAssetIssuer).toBeNull();
+    expect(normalized.sourceAmount).toBe('1245.5000000');
+    expect(normalized.pathPayment).toEqual({
+      operationType: 'path_payment_strict_receive',
+      sourceAssetCode: 'XLM',
+      sourceAssetIssuer: null,
+      sourceAmount: '1245.5000000',
+      sourceMax: '1300.0000000',
+      path: [
+        {
+          assetCode: 'EURC',
+          assetIssuer: eurcIssuer,
+        },
+      ],
+    });
+  });
+
+  it('normalizes path_payment_strict_send using Horizon asset_*/amount fields and credit source asset', () => {
+    const strictSendOp: HorizonPaymentOperationLike = {
+      type: 'path_payment_strict_send',
+      paging_token: buildToid(610001, 2, 1),
+      transaction_hash: '8'.repeat(64),
+      transaction_successful: true,
+      created_at: '2026-12-28T01:05:00Z',
+      from: senderAddress,
+      to: accountAddress,
+      amount: '99.9500000',
+      asset_type: 'credit_alphanum4',
+      asset_code: 'USDC',
+      asset_issuer: TESTNET_USDC_ISSUER,
+      source_asset_type: 'credit_alphanum4',
+      source_asset_code: 'eurc',
+      source_asset_issuer: eurcIssuer,
+      source_amount: '92.1',
+      destination_min: '95.0',
+      path: [{ asset_type: 'native' }],
+    };
+
+    expect(isSupportedPaymentOperation(strictSendOp)).toBe(true);
+
+    const normalized = normalizeHorizonPayment(strictSendOp, {
+      memo: 'INV-PATH02',
+      memoType: 'text',
+      ledger: '610001',
+    });
+
+    expect(normalized.amount).toBe('99.9500000');
+    expect(normalized.assetCode).toBe('USDC');
+    expect(normalized.assetIssuer).toBe(TESTNET_USDC_ISSUER);
+    expect(normalized.sourceAssetCode).toBe('EURC');
+    expect(normalized.sourceAssetIssuer).toBe(eurcIssuer);
+    expect(normalized.sourceAmount).toBe('92.1000000');
+    expect(normalized.pathPayment).toEqual({
+      operationType: 'path_payment_strict_send',
+      sourceAssetCode: 'EURC',
+      sourceAssetIssuer: eurcIssuer,
+      sourceAmount: '92.1000000',
+      destinationMin: '95.0000000',
+      path: [{ assetCode: 'XLM', assetIssuer: null }],
+    });
+  });
+
+  it('normalizes path payment settling into native XLM from a non-native source asset', () => {
+    const nativeDestPathOp: HorizonPaymentOperationLike = {
+      type: 'path_payment_strict_receive',
+      paging_token: buildToid(610002, 1, 1),
+      transaction_hash: '9'.repeat(64),
+      transaction_successful: true,
+      created_at: '2026-12-28T01:10:00Z',
+      from: senderAddress,
+      to: accountAddress,
+      dest_asset_type: 'native',
+      dest_amount: '250',
+      source_asset_type: 'credit_alphanum4',
+      source_asset_code: 'USDC',
+      source_asset_issuer: TESTNET_USDC_ISSUER,
+      source_amount: '30.5',
+    };
+
+    const normalized = normalizeHorizonPayment(nativeDestPathOp, {
+      memo: 'INV-XLM01',
+      memoType: 'text',
+    });
+
+    expect(normalized.assetCode).toBe('XLM');
+    expect(normalized.assetIssuer).toBeNull();
+    expect(normalized.amount).toBe('250.0000000');
+    expect(normalized.sourceAssetCode).toBe('USDC');
+    expect(normalized.sourceAssetIssuer).toBe(TESTNET_USDC_ISSUER);
+    expect(normalized.sourceAmount).toBe('30.5000000');
+  });
+
+  it('rejects malformed path payments missing destination amount or non-native asset code', () => {
+    expect(
+      isSupportedPaymentOperation({
+        type: 'path_payment_strict_receive',
+        paging_token: buildToid(610003, 1, 1),
+        transaction_hash: 'a'.repeat(64),
+        transaction_successful: true,
+        created_at: '2026-12-28T01:12:00Z',
+        from: senderAddress,
+        to: accountAddress,
+        dest_asset_type: 'native',
+      }),
+    ).toBe(false);
+
+    expect(
+      isSupportedPaymentOperation({
+        type: 'path_payment_strict_send',
+        paging_token: buildToid(610003, 1, 2),
+        transaction_hash: 'a'.repeat(64),
+        transaction_successful: true,
+        created_at: '2026-12-28T01:12:00Z',
+        from: senderAddress,
+        to: accountAddress,
+        dest_asset_type: 'credit_alphanum4',
+        dest_amount: '10.0000000',
+      }),
+    ).toBe(false);
+  });
+
+  it('streams path_payment_strict_receive and path_payment_strict_send through HorizonChainReader', async () => {
+    let capturedHandlers: {
+      onmessage?: (rec: unknown) => Promise<void>;
+      onerror?: (err: unknown) => void;
+    } = {};
+
+    const builder = {
+      forAccount: vi.fn(() => builder),
+      join: vi.fn(() => builder),
+      cursor: vi.fn(() => builder),
+      stream: vi.fn((handlers: typeof capturedHandlers) => {
+        capturedHandlers = handlers;
+        return vi.fn();
+      }),
+    };
+
+    const reader = new HorizonChainReader({
+      payments: () => builder,
+    } as unknown as Horizon.Server);
+
+    const received: unknown[] = [];
+    reader.streamPayments(
+      accountAddress,
+      undefined,
+      async (p) => {
+        received.push(p);
+      },
+      () => {},
+    );
+
+    await capturedHandlers.onmessage?.({
+      type: 'path_payment_strict_receive',
+      paging_token: buildToid(610010, 1, 1),
+      transaction_hash: 'c'.repeat(64),
+      transaction_successful: true,
+      created_at: '2026-12-28T01:15:00Z',
+      from: senderAddress,
+      to: accountAddress,
+      dest_asset_type: 'credit_alphanum4',
+      dest_asset_code: 'USDC',
+      dest_asset_issuer: TESTNET_USDC_ISSUER,
+      dest_amount: '75.0000000',
+      source_asset_type: 'native',
+      source_amount: '612.3456789',
+      transaction_attr: {
+        memo_type: 'text',
+        memo: 'INV-PATHSTREAM',
+        ledger_attr: 610010,
+      },
+    });
+
+    expect(received).toHaveLength(1);
+    expect(received[0]).toMatchObject({
+      txHash: 'c'.repeat(64),
+      amount: '75.0000000',
+      assetCode: 'USDC',
+      assetIssuer: TESTNET_USDC_ISSUER,
+      memo: 'INV-PATHSTREAM',
+      sourceAssetCode: 'XLM',
+      sourceAssetIssuer: null,
+      sourceAmount: '612.3456789',
+      pathPayment: {
+        operationType: 'path_payment_strict_receive',
+        sourceAssetCode: 'XLM',
+        sourceAssetIssuer: null,
+        sourceAmount: '612.3456789',
+      },
+    });
+  });
+});

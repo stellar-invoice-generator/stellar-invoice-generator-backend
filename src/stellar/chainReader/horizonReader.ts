@@ -37,6 +37,8 @@ import {
 import {
   IChainReader,
   NormalizedChainPayment,
+  PathPaymentHopAsset,
+  PathPaymentSourceMetadata,
 } from './chainReader.interface.js';
 
 export const MAX_TX_MEMO_CACHE_SIZE = 500;
@@ -55,6 +57,12 @@ export interface HorizonTransactionLike {
   memo_type?: string;
 }
 
+export interface HorizonAssetLike {
+  asset_type: string;
+  asset_code?: string;
+  asset_issuer?: string;
+}
+
 export interface HorizonPaymentOperationLike {
   id?: string;
   type: string;
@@ -68,10 +76,25 @@ export interface HorizonPaymentOperationLike {
   to: string;
   to_muxed?: string;
   to_muxed_id?: string | number | bigint;
-  amount: string;
-  asset_type: string;
+  /** Standard Horizon payment/path-payment destination amount */
+  amount?: string;
+  /** Standard Horizon payment/path-payment destination asset fields */
+  asset_type?: string;
   asset_code?: string;
   asset_issuer?: string;
+  /** Explicit destination fields used by normalized/XDR path-payment payloads */
+  dest_amount?: string;
+  dest_asset_type?: string;
+  dest_asset_code?: string;
+  dest_asset_issuer?: string;
+  /** Path payment source asset and swap bound fields */
+  source_amount?: string;
+  source_max?: string;
+  destination_min?: string;
+  source_asset_type?: string;
+  source_asset_code?: string;
+  source_asset_issuer?: string;
+  path?: HorizonAssetLike[];
   operation_index?: number;
   ledger?: number | string;
   transaction_attr?: HorizonTransactionLike;
@@ -85,6 +108,56 @@ export interface ExtractedMuxedDestination {
 }
 
 /**
+ * Type guard identifying Stellar path payment operations.
+ */
+export function isPathPaymentOperation(
+  type: string,
+): type is 'path_payment_strict_receive' | 'path_payment_strict_send' {
+  return (
+    type === 'path_payment_strict_receive' ||
+    type === 'path_payment_strict_send'
+  );
+}
+
+/**
+ * Normalizes a Stellar asset descriptor (`native` or credit alphanum) to
+ * `{ assetCode, assetIssuer }`.
+ */
+export function normalizeHorizonAsset(
+  assetType?: string,
+  assetCode?: string,
+  assetIssuer?: string,
+): PathPaymentHopAsset {
+  const normalizedType = (assetType ?? '').trim().toLowerCase();
+  if (normalizedType === 'native') {
+    return { assetCode: 'XLM', assetIssuer: null };
+  }
+
+  const normalizedCode = (assetCode ?? '').trim().toUpperCase();
+  const normalizedIssuer = assetIssuer?.trim() || null;
+
+  return {
+    assetCode: normalizedCode,
+    assetIssuer: normalizedIssuer,
+  };
+}
+
+/**
+ * Resolves the destination settlement amount from a Horizon payment or path payment record.
+ * Prefers `dest_amount` when present and falls back to Horizon's `amount` field.
+ */
+export function resolveDestinationAmount(
+  record: Pick<HorizonPaymentOperationLike, 'amount' | 'dest_amount'>,
+): string | undefined {
+  const raw = record.dest_amount ?? record.amount;
+  if (typeof raw !== 'string') {
+    return undefined;
+  }
+  const trimmed = raw.trim();
+  return trimmed === '' ? undefined : trimmed;
+}
+
+/**
  * Checks whether a Horizon operation record is a supported payment operation
  * from a successful transaction.
  */
@@ -95,7 +168,20 @@ export function isSupportedPaymentOperation(record: HorizonPaymentOperationLike)
   if (record.transaction_successful === false) {
     return false;
   }
-  return Boolean(record.transaction_hash && record.from && record.to && record.amount);
+  const settlementAmount = resolveDestinationAmount(record);
+  if (!record.transaction_hash || !record.from || !record.to || !settlementAmount) {
+    return false;
+  }
+
+  const destAssetType = record.dest_asset_type ?? record.asset_type;
+  if (destAssetType && destAssetType !== 'native') {
+    const destAssetCode = (record.dest_asset_code ?? record.asset_code ?? '').trim();
+    if (!destAssetCode) {
+      return false;
+    }
+  }
+
+  return true;
 }
 
 /**
@@ -302,16 +388,80 @@ export async function resolveTransactionMemo(
 }
 
 /**
- * Step 78: Normalizes a raw Horizon payment operation into a NormalizedChainPayment,
+ * Extracts optional 7-decimal formatted amount safely when provided.
+ */
+function formatOptionalStellarAmount(value?: string): string | null {
+  if (value === undefined || value === null || value.trim() === '') {
+    return null;
+  }
+  return formatStellarAmount(toDecimal(value));
+}
+
+/**
+ * Builds structured source-asset audit metadata for Stellar path payment operations.
+ */
+export function extractPathPaymentMetadata(
+  record: HorizonPaymentOperationLike,
+): PathPaymentSourceMetadata | undefined {
+  if (!isPathPaymentOperation(record.type)) {
+    return undefined;
+  }
+
+  const hasSourceAsset = Boolean(
+    record.source_asset_type || record.source_asset_code || record.source_asset_issuer,
+  );
+  const sourceAsset = hasSourceAsset
+    ? normalizeHorizonAsset(
+        record.source_asset_type,
+        record.source_asset_code,
+        record.source_asset_issuer,
+      )
+    : { assetCode: '', assetIssuer: null };
+
+  const metadata: PathPaymentSourceMetadata = {
+    operationType: record.type,
+    sourceAssetCode: sourceAsset.assetCode,
+    sourceAssetIssuer: sourceAsset.assetIssuer,
+    sourceAmount: formatOptionalStellarAmount(record.source_amount),
+  };
+
+  if (record.source_max !== undefined) {
+    metadata.sourceMax = formatOptionalStellarAmount(record.source_max);
+  }
+  if (record.destination_min !== undefined) {
+    metadata.destinationMin = formatOptionalStellarAmount(record.destination_min);
+  }
+  if (Array.isArray(record.path) && record.path.length > 0) {
+    metadata.path = record.path.map((hop) =>
+      normalizeHorizonAsset(hop.asset_type, hop.asset_code, hop.asset_issuer),
+    );
+  }
+
+  return metadata;
+}
+
+/**
+ * Step 78: Normalizes a raw Horizon payment or path payment operation into a NormalizedChainPayment,
  * including optional SEP-0023 muxed destination metadata (`to_muxed` / `to_muxed_id`).
+ * For `path_payment_strict_receive` and `path_payment_strict_send`, destination fields
+ * (`dest_asset_type`/`dest_asset_code`/`dest_asset_issuer`/`dest_amount` with fallback to
+ * Horizon's `asset_*`/`amount`) represent the merchant's settled asset/amount, while
+ * source asset fields are preserved in non-breaking audit metadata.
  */
 export function normalizeHorizonPayment(
   record: HorizonPaymentOperationLike,
   memoInfo?: ExtractedMemoInfo,
 ): NormalizedChainPayment {
-  const isNative = record.asset_type === 'native';
-  const assetCode = isNative ? 'XLM' : (record.asset_code ?? '').trim().toUpperCase();
-  const assetIssuer = isNative ? null : (record.asset_issuer ?? null);
+  const destAssetType = record.dest_asset_type ?? record.asset_type;
+  const destAssetCode = record.dest_asset_code ?? record.asset_code;
+  const destAssetIssuer = record.dest_asset_issuer ?? record.asset_issuer;
+  const settlementAmount = resolveDestinationAmount(record) ?? '0';
+
+  const { assetCode, assetIssuer } = normalizeHorizonAsset(
+    destAssetType,
+    destAssetCode,
+    destAssetIssuer,
+  );
   const muxedInfo = extractDestinationMuxedInfo(record);
 
   const normalized: NormalizedChainPayment = {
@@ -319,7 +469,7 @@ export function normalizeHorizonPayment(
     operationIndex: extractOperationIndex(record),
     senderAddress: record.from,
     destinationAddress: muxedInfo.baseDestinationAddress,
-    amount: formatStellarAmount(toDecimal(record.amount)),
+    amount: formatStellarAmount(toDecimal(settlementAmount)),
     assetCode,
     assetIssuer,
     memo: memoInfo ? memoInfo.memo : null,
@@ -332,6 +482,18 @@ export function normalizeHorizonPayment(
   if (muxedInfo.destinationMuxedId !== null) {
     normalized.destinationMuxedId = muxedInfo.destinationMuxedId;
     normalized.destinationMuxedAddress = muxedInfo.destinationMuxedAddress;
+  }
+
+  const pathPayment = extractPathPaymentMetadata(record);
+  if (pathPayment) {
+    normalized.pathPayment = pathPayment;
+    if (pathPayment.sourceAssetCode) {
+      normalized.sourceAssetCode = pathPayment.sourceAssetCode;
+      normalized.sourceAssetIssuer = pathPayment.sourceAssetIssuer;
+    }
+    if (pathPayment.sourceAmount !== null) {
+      normalized.sourceAmount = pathPayment.sourceAmount;
+    }
   }
 
   return normalized;

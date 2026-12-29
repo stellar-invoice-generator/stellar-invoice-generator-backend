@@ -19,6 +19,7 @@
  */
 
 import { InvoiceStatus, PaymentMatchResult } from '../../types/index.js';
+import { PathPaymentSourceMetadata } from '../chainReader/chainReader.interface.js';
 
 export type PaymentMatchStrategy = 'muxed_id' | 'memo';
 
@@ -44,6 +45,11 @@ export interface MatcherPaymentInput {
   memoReceived?: string | null;
   muxedIdReceived?: string | null;
   timestamp: Date;
+  /** Optional source asset audit metadata when settled via a Stellar path payment. */
+  sourceAssetCode?: string | null;
+  sourceAssetIssuer?: string | null;
+  sourceAmount?: string | null;
+  pathPayment?: PathPaymentSourceMetadata;
 }
 
 export interface MatcherEvaluationResult {

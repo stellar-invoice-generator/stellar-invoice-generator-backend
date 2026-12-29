@@ -22,6 +22,30 @@
 
 export type ChainReaderDriver = 'horizon' | 'rpc';
 
+export type PaymentOperationType =
+  | 'payment'
+  | 'path_payment_strict_receive'
+  | 'path_payment_strict_send';
+
+export interface PathPaymentHopAsset {
+  assetCode: string; // 'XLM' or token code
+  assetIssuer: string | null;
+}
+
+/**
+ * Audit metadata capturing the source asset and swap parameters of a Stellar
+ * path payment (`path_payment_strict_receive` or `path_payment_strict_send`).
+ */
+export interface PathPaymentSourceMetadata {
+  operationType: 'path_payment_strict_receive' | 'path_payment_strict_send';
+  sourceAssetCode: string; // 'XLM' or token code
+  sourceAssetIssuer: string | null;
+  sourceAmount: string | null; // 7-decimal string representation when present
+  sourceMax?: string | null; // Strict receive upper bound on source spend
+  destinationMin?: string | null; // Strict send lower bound on destination receive
+  path?: PathPaymentHopAsset[];
+}
+
 export interface NormalizedChainPayment {
   txHash: string;
   operationIndex: number;
@@ -29,14 +53,19 @@ export interface NormalizedChainPayment {
   destinationAddress: string;
   destinationMuxedAddress?: string | null;
   destinationMuxedId?: string | null;
-  amount: string; // 7-decimal string representation
-  assetCode: string; // 'XLM' or token code
+  amount: string; // 7-decimal string representation (destination settlement amount)
+  assetCode: string; // 'XLM' or token code (destination settlement asset)
   assetIssuer?: string | null;
   memo?: string | null;
   memoType?: string | null;
   ledger: string | bigint;
   timestamp: Date;
   pagingToken: string;
+  /** Optional source asset audit metadata populated for Stellar path payments. */
+  sourceAssetCode?: string | null;
+  sourceAssetIssuer?: string | null;
+  sourceAmount?: string | null;
+  pathPayment?: PathPaymentSourceMetadata;
 }
 
 export interface IChainReader {

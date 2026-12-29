@@ -12,6 +12,7 @@ import {
   MatcherInvoiceCandidate,
   MatcherPaymentInput,
 } from '../src/stellar/matcher/matcher.types.js';
+import { normalizeHorizonPayment } from '../src/stellar/chainReader/horizonReader.js';
 
 const baseInvoice: MatcherInvoiceCandidate = {
   id: 'inv-uuid-1',
@@ -270,5 +271,146 @@ describe('Stage 7: Remaining Pending Rules', () => {
     expect(result.isTerminalMatch).toBe(true);
     expect(result.requiresManualReview).toBe(true);
     expect(result.notes).toContain('refund');
+  });
+});
+
+describe('Issue #14: Stellar Path Payment Matching & Audit Visibility', () => {
+  const officialUsdcIssuer = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
+  const eurcIssuer = 'GDHU6WRG4IEQXM5NZ4BMPKOXHW76MZM4Y2IEMFDVXBSDP6SJY4ITNPP2';
+  const spoofedIssuer = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN';
+
+  const usdcInvoice: MatcherInvoiceCandidate = {
+    ...baseInvoice,
+    id: 'inv-usdc-path-1',
+    reference: 'INV-USDC01',
+    amount: '100.0000000',
+    amountPaid: '0.0000000',
+    assetCode: 'USDC',
+    assetIssuer: officialUsdcIssuer,
+    status: 'PENDING',
+  };
+
+  it('matches an exact path_payment_strict_receive (XLM -> USDC) and records source asset audit note', () => {
+    const normalized = normalizeHorizonPayment(
+      {
+        type: 'path_payment_strict_receive',
+        paging_token: '1000',
+        transaction_hash: 'e'.repeat(64),
+        transaction_successful: true,
+        created_at: '2026-12-28T01:20:00Z',
+        from: basePayment.senderAddress,
+        to: officialUsdcIssuer,
+        dest_asset_type: 'credit_alphanum4',
+        dest_asset_code: 'USDC',
+        dest_asset_issuer: officialUsdcIssuer,
+        dest_amount: '100.0000000',
+        source_asset_type: 'native',
+        source_amount: '820.1234567',
+      },
+      { memo: 'INV-USDC01', memoType: 'text', ledger: '610100' },
+    );
+
+    const result = evaluatePayment(usdcInvoice, {
+      txHash: normalized.txHash,
+      operationIndex: normalized.operationIndex,
+      senderAddress: normalized.senderAddress,
+      amount: normalized.amount,
+      assetCode: normalized.assetCode,
+      assetIssuer: normalized.assetIssuer,
+      memoReceived: normalized.memo,
+      timestamp: normalized.timestamp,
+      sourceAssetCode: normalized.sourceAssetCode,
+      sourceAssetIssuer: normalized.sourceAssetIssuer,
+      sourceAmount: normalized.sourceAmount,
+      pathPayment: normalized.pathPayment,
+    });
+
+    expect(result.matchResult).toBe('MATCHED');
+    expect(result.newInvoiceStatus).toBe('PAID');
+    expect(result.newTotalPaid).toBe('100.0000000');
+    expect(result.remainingBalance).toBe('0.0000000');
+    expect(result.requiresManualReview).toBe(false);
+    expect(result.notes).toContain('path_payment_strict_receive');
+    expect(result.notes).toContain('820.1234567 XLM -> 100.0000000 USDC');
+  });
+
+  it('handles partial and overpayment path_payment_strict_send (EURC -> USDC) accurately', () => {
+    const partialPayment: MatcherPaymentInput = {
+      ...basePayment,
+      amount: '45.5000000',
+      assetCode: 'USDC',
+      assetIssuer: officialUsdcIssuer,
+      memoReceived: 'INV-USDC01',
+      sourceAssetCode: 'EURC',
+      sourceAssetIssuer: eurcIssuer,
+      sourceAmount: '42.0000000',
+      pathPayment: {
+        operationType: 'path_payment_strict_send',
+        sourceAssetCode: 'EURC',
+        sourceAssetIssuer: eurcIssuer,
+        sourceAmount: '42.0000000',
+        destinationMin: '44.0000000',
+      },
+    };
+
+    const underpaid = evaluatePayment(usdcInvoice, partialPayment);
+    expect(underpaid.matchResult).toBe('UNDERPAID');
+    expect(underpaid.newInvoiceStatus).toBe('PARTIALLY_PAID');
+    expect(underpaid.remainingBalance).toBe('54.5000000');
+    expect(underpaid.notes).toContain('path_payment_strict_send');
+    expect(underpaid.notes).toContain('42.0000000 EURC -> 45.5000000 USDC');
+
+    const overpaid = evaluatePayment(usdcInvoice, {
+      ...partialPayment,
+      amount: '105.0000000',
+      sourceAmount: '97.0000000',
+      pathPayment: {
+        operationType: 'path_payment_strict_send',
+        sourceAssetCode: 'EURC',
+        sourceAssetIssuer: eurcIssuer,
+        sourceAmount: '97.0000000',
+      },
+    });
+    expect(overpaid.matchResult).toBe('OVERPAID');
+    expect(overpaid.newInvoiceStatus).toBe('OVERPAID');
+    expect(overpaid.requiresManualReview).toBe(true);
+    expect(overpaid.notes).toContain('97.0000000 EURC -> 105.0000000 USDC');
+  });
+
+  it('rejects a path payment with a spoofed destination asset issuer', () => {
+    const normalized = normalizeHorizonPayment(
+      {
+        type: 'path_payment_strict_receive',
+        paging_token: '1001',
+        transaction_hash: 'f'.repeat(64),
+        transaction_successful: true,
+        created_at: '2026-12-28T01:25:00Z',
+        from: basePayment.senderAddress,
+        to: officialUsdcIssuer,
+        dest_asset_type: 'credit_alphanum4',
+        dest_asset_code: 'USDC',
+        dest_asset_issuer: spoofedIssuer,
+        dest_amount: '100.0000000',
+        source_asset_type: 'native',
+        source_amount: '10.0000000',
+      },
+      { memo: 'INV-USDC01', memoType: 'text' },
+    );
+
+    const result = evaluatePayment(usdcInvoice, {
+      txHash: normalized.txHash,
+      operationIndex: normalized.operationIndex,
+      senderAddress: normalized.senderAddress,
+      amount: normalized.amount,
+      assetCode: normalized.assetCode,
+      assetIssuer: normalized.assetIssuer,
+      memoReceived: normalized.memo,
+      timestamp: normalized.timestamp,
+      pathPayment: normalized.pathPayment,
+    });
+
+    expect(result.matchResult).toBe('WRONG_ASSET');
+    expect(result.requiresManualReview).toBe(true);
+    expect(result.notes).toContain('Asset issuer mismatch');
   });
 });
