@@ -48,6 +48,7 @@ import {
   toDecimal,
 } from '../../utils/amount.util.js';
 import { logger } from '../../utils/logger.util.js';
+import { recordInvoiceCreated } from '../../utils/metrics.util.js';
 import {
   generateInvoiceReference,
   ReferenceOptions,
@@ -238,6 +239,8 @@ export async function createInvoice(
     },
     include: { items: true },
   });
+
+  recordInvoiceCreated();
 
   logger.info(
     {

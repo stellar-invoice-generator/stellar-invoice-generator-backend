@@ -21,6 +21,7 @@
 import { envConfig } from '../../config/env.js';
 import { prisma } from '../../config/prisma.js';
 import { logger } from '../../utils/logger.util.js';
+import { observeReconcilerSweepDuration } from '../../utils/metrics.util.js';
 import { getChainReader, IChainReader, NormalizedChainPayment } from '../chainReader/index.js';
 import {
   isPaymentAlreadyProcessed,
@@ -86,6 +87,7 @@ export class ReconcilerService {
     }
 
     this.isSweeping = true;
+    const sweepStartedAt = process.hrtime.bigint();
     try {
       const effectiveLimit = limitOverride ?? this.limit;
       const recentPayments = await this.chainReader.fetchRecentPayments(
@@ -142,6 +144,8 @@ export class ReconcilerService {
         payments: chronologicalPayments,
       };
     } finally {
+      const elapsedSeconds = Number(process.hrtime.bigint() - sweepStartedAt) / 1e9;
+      observeReconcilerSweepDuration(elapsedSeconds);
       this.isSweeping = false;
     }
   }

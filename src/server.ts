@@ -27,8 +27,13 @@ import helmet from 'helmet';
 import cors from 'cors';
 import { pinoHttp } from 'pino-http';
 import { envConfig } from './config/env.js';
-import { connectPrisma, registerPrismaShutdownHooks } from './config/prisma.js';
+import { connectPrisma, prisma, registerPrismaShutdownHooks } from './config/prisma.js';
 import { logger } from './utils/logger.util.js';
+import {
+  PROMETHEUS_CONTENT_TYPE,
+  renderMetrics,
+  setInvoiceStatusCounts,
+} from './utils/metrics.util.js';
 import { IAuthProvider } from './modules/auth/auth.interface.js';
 import { createAuthRouter } from './modules/auth/auth.routes.js';
 import { MerchantsServiceDeps } from './modules/merchants/merchants.controller.js';
@@ -53,6 +58,7 @@ export interface CreateAppOptions {
   paymentsService?: PaymentsServiceDeps;
   publicRateLimiter?: RequestHandler;
   getListenerHealth?: () => Promise<Record<string, unknown>>;
+  getInvoiceStatusCounts?: () => Promise<Record<string, number>>;
   registerRoutes?: (app: Express) => void;
 }
 
@@ -119,6 +125,30 @@ export function createApp(options: CreateAppOptions = {}): Express {
     } catch (err) {
       next(err);
     }
+  });
+
+  // Prometheus text exposition metrics endpoint
+  app.get('/metrics', async (_req: Request, res: Response) => {
+    try {
+      if (options.getInvoiceStatusCounts) {
+        const counts = await options.getInvoiceStatusCounts();
+        setInvoiceStatusCounts(counts);
+      } else if (envConfig.NODE_ENV !== 'test') {
+        const grouped = await prisma.invoice.groupBy({
+          by: ['status'],
+          _count: { _all: true },
+        });
+        const counts: Record<string, number> = {};
+        for (const row of grouped) {
+          counts[row.status] = row._count._all;
+        }
+        setInvoiceStatusCounts(counts);
+      }
+    } catch (err) {
+      logger.warn({ err }, 'Failed to collect invoice status counts for /metrics');
+    }
+
+    res.status(200).setHeader('Content-Type', PROMETHEUS_CONTENT_TYPE).send(renderMetrics());
   });
 
   // Step 107: OpenAPI 3.0 spec and interactive Swagger UI
