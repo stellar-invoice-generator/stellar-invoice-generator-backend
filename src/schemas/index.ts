@@ -42,13 +42,45 @@ export const InvoiceItemSchema = z.object({
     .refine((val) => toDecimal(val).gt(0), 'Unit price must be greater than 0'),
 });
 
+export const FiatCurrencySchema = z
+  .string()
+  .trim()
+  .toUpperCase()
+  .pipe(z.enum(['USD', 'EUR']));
+
+export const FxAssetCodeSchema = z
+  .string()
+  .trim()
+  .toUpperCase()
+  .pipe(z.enum(['XLM', 'USDC']));
+
+export const FxQuoteQuerySchema = z.object({
+  fiat: FiatCurrencySchema,
+  amount: z
+    .string()
+    .trim()
+    .regex(/^\d+(\.\d{1,2})?$/, 'Fiat amount must be a positive decimal with up to 2 decimal places')
+    .refine((val) => toDecimal(val).gt(0), 'Fiat amount must be greater than 0'),
+  asset: FxAssetCodeSchema,
+});
+
+export type FxQuoteQueryInput = z.infer<typeof FxQuoteQuerySchema>;
+
 export const CreateInvoiceSchema = z
   .object({
     customerId: z.string().uuid().optional(),
     amount: z
       .string()
       .regex(/^\d+(\.\d{1,7})?$/, 'Amount must be a valid decimal string with up to 7 decimal places')
-      .refine((val) => toDecimal(val).gt(0), 'Invoice amount must be greater than 0'),
+      .refine((val) => toDecimal(val).gt(0), 'Invoice amount must be greater than 0')
+      .optional(),
+    fiatCurrency: FiatCurrencySchema.optional(),
+    fiatAmount: z
+      .string()
+      .trim()
+      .regex(/^\d+(\.\d{1,2})?$/, 'Fiat amount must be a positive decimal with up to 2 decimal places')
+      .refine((val) => toDecimal(val).gt(0), 'Fiat amount must be greater than 0')
+      .optional(),
     assetCode: z
       .string()
       .trim()
@@ -60,6 +92,33 @@ export const CreateInvoiceSchema = z
     items: z.array(InvoiceItemSchema).optional(),
   })
   .superRefine((data, ctx) => {
+    const hasFiatCurrency = data.fiatCurrency !== undefined;
+    const hasFiatAmount = data.fiatAmount !== undefined;
+
+    if (hasFiatCurrency !== hasFiatAmount) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: [hasFiatCurrency ? 'fiatAmount' : 'fiatCurrency'],
+        message: 'Both fiatCurrency and fiatAmount must be provided together',
+      });
+    }
+
+    if (!data.amount && !(hasFiatCurrency && hasFiatAmount)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['amount'],
+        message: 'Either amount or both fiatCurrency and fiatAmount must be provided',
+      });
+    }
+
+    if (hasFiatCurrency && hasFiatAmount && data.assetCode !== 'XLM' && data.assetCode !== 'USDC') {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['assetCode'],
+        message: `Fiat-denominated invoices only support XLM or USDC (received "${data.assetCode}")`,
+      });
+    }
+
     const isNative = data.assetCode === 'XLM' || data.assetCode === 'NATIVE';
     if (!isNative && !data.assetIssuer) {
       ctx.addIssue({

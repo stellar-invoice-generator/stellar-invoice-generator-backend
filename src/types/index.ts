@@ -58,7 +58,9 @@ export interface InvoiceItemDTO {
 
 export interface CreateInvoiceDTO {
   customerId?: string;
-  amount: string;
+  amount?: string;
+  fiatCurrency?: 'USD' | 'EUR';
+  fiatAmount?: string;
   assetCode: string;
   assetIssuer?: string | null;
   description: string;
@@ -105,6 +107,19 @@ export interface PaginatedResult<T> {
   pagination: PaginationMeta;
 }
 
+export interface InvoiceFxQuoteDTO {
+  fiatCurrency: 'USD' | 'EUR';
+  fiatAmount: string;
+  assetCode: 'XLM' | 'USDC';
+  cryptoAmount: string;
+  rate: string;
+  lockedUntil: Date;
+  lockTtlSeconds: number;
+  fetchedAt: Date;
+  provider: string;
+  cached: boolean;
+}
+
 export interface InvoiceDTO {
   id: string;
   merchantId: string;
@@ -122,6 +137,7 @@ export interface InvoiceDTO {
   paidDate?: Date | null;
   updatedAt: Date;
   items?: InvoiceItemDTO[];
+  fxQuote?: InvoiceFxQuoteDTO;
 }
 
 export interface PublicInvoiceDTO {

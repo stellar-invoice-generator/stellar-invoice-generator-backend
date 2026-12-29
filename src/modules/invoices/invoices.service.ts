@@ -49,6 +49,12 @@ import {
 } from '../../utils/amount.util.js';
 import { logger } from '../../utils/logger.util.js';
 import {
+  defaultFxService,
+  FxAssetCode,
+  FxConversionQuote,
+  FxServiceDeps,
+} from '../fx/fx.service.js';
+import {
   generateInvoiceReference,
   ReferenceOptions,
 } from '../../utils/reference.util.js';
@@ -165,6 +171,7 @@ export async function createInvoice(
   merchantId: string,
   dto: CreateInvoiceDTO,
   client: typeof prisma = prisma,
+  fxService: FxServiceDeps = defaultFxService,
 ): Promise<InvoiceDTO> {
   const scopedMerchantId = assertMerchantId(merchantId);
 
@@ -200,7 +207,21 @@ export async function createInvoice(
   const normalizedAssetIssuer = isNative
     ? null
     : (parsed.data.assetIssuer ?? null);
-  const formattedAmount = formatStellarAmount(toDecimal(parsed.data.amount));
+
+  let fxQuote: FxConversionQuote | undefined;
+  let formattedAmount: string;
+
+  if (parsed.data.fiatCurrency && parsed.data.fiatAmount) {
+    fxQuote = await fxService.getQuote({
+      fiatCurrency: parsed.data.fiatCurrency,
+      fiatAmount: parsed.data.fiatAmount,
+      assetCode: parsed.data.assetCode as FxAssetCode,
+    });
+    formattedAmount = fxQuote.cryptoAmount;
+  } else {
+    formattedAmount = formatStellarAmount(toDecimal(parsed.data.amount!));
+  }
+
   const reference = await generateUniqueReference(client);
 
   // Step 54: Generate SEP-7 paymentLink automatically using merchant's receiving wallet
@@ -249,7 +270,10 @@ export async function createInvoice(
     'Invoice created in PENDING status',
   );
 
-  return toInvoiceDTO(created as unknown as InvoiceRecord);
+  return {
+    ...toInvoiceDTO(created as unknown as InvoiceRecord),
+    ...(fxQuote ? { fxQuote } : {}),
+  };
 }
 
 /**

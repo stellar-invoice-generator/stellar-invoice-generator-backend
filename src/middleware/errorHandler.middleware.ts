@@ -48,6 +48,7 @@ const HTTP_ERROR_LABELS: Record<number, string> = {
   422: 'Unprocessable Entity',
   429: 'Too Many Requests',
   500: 'Internal Server Error',
+  503: 'Service Unavailable',
 };
 
 /**
@@ -100,6 +101,12 @@ export class NotFoundError extends AppError {
 export class ConflictError extends AppError {
   constructor(message = 'Resource conflict', details?: Record<string, unknown>) {
     super(409, message, details);
+  }
+}
+
+export class ServiceUnavailableError extends AppError {
+  constructor(message = 'Service unavailable', details?: Record<string, unknown>) {
+    super(503, message, details);
   }
 }
 
