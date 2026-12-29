@@ -40,6 +40,19 @@ enum WebhookStatus {
   FAILED
 }
 
+enum SubscriptionCadence {
+  WEEKLY
+  MONTHLY
+  YEARLY
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  PAUSED
+  PAST_DUE
+  CANCELLED
+}
+
 model Merchant {
   id            String         @id @default(uuid())
   authUserId    String         @unique @map("auth_user_id") // Maps to Supabase auth.users or API key identity
@@ -52,6 +65,7 @@ model Merchant {
 
   customers     Customer[]
   invoices      Invoice[]
+  subscriptions Subscription[]
   webhooks      WebhookEvent[]
 
   @@map("merchants")
@@ -66,38 +80,73 @@ model Customer {
   createdAt  DateTime  @default(now()) @map("created_at")
   updatedAt  DateTime  @updatedAt @map("updated_at")
 
-  merchant   Merchant  @relation(fields: [merchantId], references: [id], onDelete: Cascade)
-  invoices   Invoice[]
+  merchant      Merchant       @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+  invoices      Invoice[]
+  subscriptions Subscription[]
 
   @@index([merchantId])
   @@map("customers")
 }
 
 model Invoice {
-  id          String        @id @default(uuid())
-  merchantId  String        @map("merchant_id")
-  customerId  String?       @map("customer_id")
-  reference   String        @unique // Short reference code (e.g. INV-8F3K2A, max 28 bytes for Stellar text memo)
-  amount      Decimal       @db.Decimal(20, 7) // Stellar supports up to 7 decimal places
-  amountPaid  Decimal       @default(0) @map("amount_paid") @db.Decimal(20, 7)
-  assetCode   String        @map("asset_code") // e.g. "XLM", "USDC"
-  assetIssuer String?       @map("asset_issuer") // null for native XLM; G... address for tokens
-  description String
-  dueDate     DateTime      @map("due_date")
-  status      InvoiceStatus @default(PENDING)
-  paymentLink String?       @map("payment_link") // SEP-7 payment URI (web+stellar:pay?...)
-  createdAt   DateTime      @default(now()) @map("created_at")
-  paidDate    DateTime?     @map("paid_date")
-  updatedAt   DateTime      @updatedAt @map("updated_at")
+  id                 String        @id @default(uuid())
+  merchantId         String        @map("merchant_id")
+  customerId         String?       @map("customer_id")
+  subscriptionId     String?       @map("subscription_id")
+  billingCycleNumber Int?          @map("billing_cycle_number")
+  reference          String        @unique // Short reference code (e.g. INV-8F3K2A, max 28 bytes for Stellar text memo)
+  amount             Decimal       @db.Decimal(20, 7) // Stellar supports up to 7 decimal places
+  amountPaid         Decimal       @default(0) @map("amount_paid") @db.Decimal(20, 7)
+  assetCode          String        @map("asset_code") // e.g. "XLM", "USDC"
+  assetIssuer        String?       @map("asset_issuer") // null for native XLM; G... address for tokens
+  description        String
+  dueDate            DateTime      @map("due_date")
+  status             InvoiceStatus @default(PENDING)
+  paymentLink        String?       @map("payment_link") // SEP-7 payment URI (web+stellar:pay?...)
+  createdAt          DateTime      @default(now()) @map("created_at")
+  paidDate           DateTime?     @map("paid_date")
+  updatedAt          DateTime      @updatedAt @map("updated_at")
 
-  merchant    Merchant      @relation(fields: [merchantId], references: [id], onDelete: Cascade)
-  customer    Customer?     @relation(fields: [customerId], references: [id], onDelete: SetNull)
-  items       InvoiceItem[]
-  payments    Payment[]
+  merchant           Merchant      @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+  customer           Customer?     @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  subscription       Subscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+  items              InvoiceItem[]
+  payments           Payment[]
 
+  // Enforces idempotent recurring billing: at most one invoice per subscription cycle
+  @@unique([subscriptionId, billingCycleNumber])
   @@index([merchantId, status])
   @@index([reference])
+  @@index([subscriptionId])
   @@map("invoices")
+}
+
+model Subscription {
+  id                 String              @id @default(uuid())
+  merchantId         String              @map("merchant_id")
+  customerId         String?             @map("customer_id")
+  cadence            SubscriptionCadence
+  status             SubscriptionStatus  @default(ACTIVE)
+  amount             Decimal             @db.Decimal(20, 7)
+  assetCode          String              @map("asset_code")
+  assetIssuer        String?             @map("asset_issuer")
+  description        String
+  dueDays            Int                 @default(7) @map("due_days")
+  nextBillingDate    DateTime            @map("next_billing_date")
+  currentCycleNumber Int                 @default(0) @map("current_cycle_number")
+  lastBilledAt       DateTime?           @map("last_billed_at")
+  pausedAt           DateTime?           @map("paused_at")
+  cancelledAt        DateTime?           @map("cancelled_at")
+  createdAt          DateTime            @default(now()) @map("created_at")
+  updatedAt          DateTime            @updatedAt @map("updated_at")
+
+  merchant           Merchant            @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+  customer           Customer?           @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  invoices           Invoice[]
+
+  @@index([merchantId, status])
+  @@index([status, nextBillingDate])
+  @@map("subscriptions")
 }
 
 model InvoiceItem {

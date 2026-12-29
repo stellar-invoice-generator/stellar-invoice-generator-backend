@@ -10,4 +10,5 @@
 export * from './expireInvoices.job.js';
 export * from './reminders.job.js';
 export * from './retryWebhooks.job.js';
+export * from './recurringInvoices.job.js';
 

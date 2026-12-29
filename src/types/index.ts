@@ -45,6 +45,23 @@ export const WEBHOOK_STATUSES = [
 
 export type WebhookStatus = (typeof WEBHOOK_STATUSES)[number];
 
+export const SUBSCRIPTION_CADENCES = [
+  'WEEKLY',
+  'MONTHLY',
+  'YEARLY',
+] as const;
+
+export type SubscriptionCadence = (typeof SUBSCRIPTION_CADENCES)[number];
+
+export const SUBSCRIPTION_STATUSES = [
+  'ACTIVE',
+  'PAUSED',
+  'PAST_DUE',
+  'CANCELLED',
+] as const;
+
+export type SubscriptionStatus = (typeof SUBSCRIPTION_STATUSES)[number];
+
 export interface StellarAssetConfig {
   code: string;
   issuer?: string | null;
@@ -109,6 +126,8 @@ export interface InvoiceDTO {
   id: string;
   merchantId: string;
   customerId?: string | null;
+  subscriptionId?: string | null;
+  billingCycleNumber?: number | null;
   reference: string;
   amount: string;
   amountPaid: string;
@@ -122,6 +141,37 @@ export interface InvoiceDTO {
   paidDate?: Date | null;
   updatedAt: Date;
   items?: InvoiceItemDTO[];
+}
+
+export interface CreateSubscriptionDTO {
+  customerId?: string;
+  cadence: SubscriptionCadence;
+  amount: string;
+  assetCode: string;
+  assetIssuer?: string | null;
+  description: string;
+  dueDays?: number;
+  startDate?: string;
+}
+
+export interface SubscriptionDTO {
+  id: string;
+  merchantId: string;
+  customerId?: string | null;
+  cadence: SubscriptionCadence;
+  status: SubscriptionStatus;
+  amount: string;
+  assetCode: string;
+  assetIssuer?: string | null;
+  description: string;
+  dueDays: number;
+  nextBillingDate: Date;
+  currentCycleNumber: number;
+  lastBilledAt?: Date | null;
+  pausedAt?: Date | null;
+  cancelledAt?: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
 }
 
 export interface PublicInvoiceDTO {

@@ -18,7 +18,11 @@
 import { z } from 'zod';
 import { isValidStellarAddress } from '../utils/stellarAddress.util.js';
 import { toDecimal } from '../utils/amount.util.js';
-import { INVOICE_STATUSES } from '../types/index.js';
+import {
+  INVOICE_STATUSES,
+  SUBSCRIPTION_CADENCES,
+  SUBSCRIPTION_STATUSES,
+} from '../types/index.js';
 
 export const StellarAddressSchema = z
   .string()
@@ -126,4 +130,41 @@ export const AssignPaymentSchema = z.object({
 });
 
 export type AssignPaymentInput = z.infer<typeof AssignPaymentSchema>;
+
+export const CreateSubscriptionSchema = z
+  .object({
+    customerId: z.string().uuid().optional(),
+    cadence: z.enum(SUBSCRIPTION_CADENCES),
+    amount: z
+      .string()
+      .regex(/^\d+(\.\d{1,7})?$/, 'Amount must be a valid decimal string with up to 7 decimal places')
+      .refine((val) => toDecimal(val).gt(0), 'Subscription amount must be greater than 0'),
+    assetCode: z
+      .string()
+      .trim()
+      .toUpperCase()
+      .regex(/^[A-Z0-9]{1,12}$/, 'Asset code must be 1-12 alphanumeric characters'),
+    assetIssuer: StellarAddressSchema.optional().nullable(),
+    description: z.string().trim().min(1, 'Subscription description is required').max(255),
+    dueDays: z.number().int().min(1, 'dueDays must be at least 1').max(90, 'dueDays must be at most 90').default(7),
+    startDate: z.string().datetime().optional(),
+  })
+  .superRefine((data, ctx) => {
+    const isNative = data.assetCode === 'XLM' || data.assetCode === 'NATIVE';
+    if (!isNative && !data.assetIssuer) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['assetIssuer'],
+        message: `assetIssuer is required for non-native asset "${data.assetCode}"`,
+      });
+    }
+  });
+
+export const ListSubscriptionsQuerySchema = PaginationQuerySchema.extend({
+  status: z.enum(SUBSCRIPTION_STATUSES).optional(),
+  cadence: z.enum(SUBSCRIPTION_CADENCES).optional(),
+});
+
+export type CreateSubscriptionInput = z.infer<typeof CreateSubscriptionSchema>;
+export type ListSubscriptionsQueryInput = z.infer<typeof ListSubscriptionsQuerySchema>;
 

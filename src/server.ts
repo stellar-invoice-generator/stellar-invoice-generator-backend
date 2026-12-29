@@ -41,6 +41,8 @@ import { DashboardServiceDeps } from './modules/dashboard/dashboard.controller.j
 import { createDashboardRouter } from './modules/dashboard/dashboard.routes.js';
 import { PaymentsServiceDeps } from './modules/payments/payments.controller.js';
 import { createPaymentsRouter } from './modules/payments/payments.routes.js';
+import { SubscriptionsServiceDeps } from './modules/subscriptions/subscriptions.controller.js';
+import { createSubscriptionsRouter } from './modules/subscriptions/subscriptions.routes.js';
 import { getListenerHealthStatus } from './stellar/listener/listener.service.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.middleware.js';
 
@@ -51,6 +53,7 @@ export interface CreateAppOptions {
   invoicesService?: InvoicesServiceDeps;
   dashboardService?: DashboardServiceDeps;
   paymentsService?: PaymentsServiceDeps;
+  subscriptionsService?: SubscriptionsServiceDeps;
   publicRateLimiter?: RequestHandler;
   getListenerHealth?: () => Promise<Record<string, unknown>>;
   registerRoutes?: (app: Express) => void;
@@ -193,6 +196,13 @@ export function createApp(options: CreateAppOptions = {}): Express {
     createPaymentsRouter({
       authProvider: options.authProvider,
       paymentsService: options.paymentsService,
+    }),
+  );
+  app.use(
+    '/api/v1/subscriptions',
+    createSubscriptionsRouter({
+      authProvider: options.authProvider,
+      subscriptionsService: options.subscriptionsService,
     }),
   );
 

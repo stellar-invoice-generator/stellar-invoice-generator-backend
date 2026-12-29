@@ -24,6 +24,7 @@ import { envConfig } from './config/env.js';
 import { connectPrisma, disconnectPrisma } from './config/prisma.js';
 import { runExpireInvoicesJob } from './jobs/expireInvoices.job.js';
 import { runRemindersJob } from './jobs/reminders.job.js';
+import { runRecurringInvoicesJob } from './jobs/recurringInvoices.job.js';
 import { StellarPaymentListener } from './stellar/listener/listener.service.js';
 import { ReconcilerService } from './stellar/reconciler/reconciler.service.js';
 import { logger } from './utils/logger.util.js';
@@ -35,6 +36,7 @@ export interface WorkerDependencies {
   reconciler?: Pick<ReconcilerService, 'runSweep'>;
   expireInvoicesJob?: () => Promise<unknown>;
   remindersJob?: () => Promise<unknown>;
+  recurringInvoicesJob?: () => Promise<unknown>;
   reconcilerIntervalMs?: number;
   expiryJobIntervalMs?: number;
 }
@@ -54,6 +56,7 @@ export class BackgroundWorker {
   private readonly reconciler: Pick<ReconcilerService, 'runSweep'>;
   private readonly expireInvoicesJob: () => Promise<unknown>;
   private readonly remindersJob: () => Promise<unknown>;
+  private readonly recurringInvoicesJob: () => Promise<unknown>;
   private readonly reconcilerIntervalMs: number;
   private readonly expiryJobIntervalMs: number;
 
@@ -69,6 +72,8 @@ export class BackgroundWorker {
     this.reconciler = deps.reconciler ?? new ReconcilerService();
     this.expireInvoicesJob = deps.expireInvoicesJob ?? (() => runExpireInvoicesJob());
     this.remindersJob = deps.remindersJob ?? (() => runRemindersJob());
+    this.recurringInvoicesJob =
+      deps.recurringInvoicesJob ?? (() => runRecurringInvoicesJob());
     this.reconcilerIntervalMs = deps.reconcilerIntervalMs ?? envConfig.RECONCILER_INTERVAL_MS;
     this.expiryJobIntervalMs = deps.expiryJobIntervalMs ?? envConfig.EXPIRY_JOB_INTERVAL_MS;
   }
@@ -93,6 +98,9 @@ export class BackgroundWorker {
       });
       this.remindersJob().catch((err: unknown) => {
         logger.error({ err }, 'Scheduled reminders job failed');
+      });
+      this.recurringInvoicesJob().catch((err: unknown) => {
+        logger.error({ err }, 'Scheduled recurringInvoices job failed');
       });
     }, this.expiryJobIntervalMs);
 
