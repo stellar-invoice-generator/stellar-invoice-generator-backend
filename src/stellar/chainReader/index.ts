@@ -19,7 +19,7 @@
 import { envConfig } from '../../config/env.js';
 import { IChainReader } from './chainReader.interface.js';
 import { HorizonChainReader } from './horizonReader.js';
-import { RpcChainReader } from './rpcReader.js';
+import { RpcChainReader, RpcChainReaderOptions } from './rpcReader.js';
 
 export * from './chainReader.interface.js';
 export * from './horizonReader.js';
@@ -31,6 +31,7 @@ export * from './rpcReader.js';
 export function getChainReader(
   driver: string = envConfig.CHAIN_READER_DRIVER,
   endpointUrl?: string,
+  rpcOptions?: RpcChainReaderOptions,
 ): IChainReader {
   const normalized = driver.trim().toLowerCase();
 
@@ -38,7 +39,7 @@ export function getChainReader(
     case 'horizon':
       return new HorizonChainReader(endpointUrl);
     case 'rpc':
-      return new RpcChainReader(endpointUrl);
+      return new RpcChainReader(endpointUrl, rpcOptions);
     default:
       throw new Error(
         `Unsupported CHAIN_READER_DRIVER: "${driver}". Expected "horizon" or "rpc".`,
