@@ -6,7 +6,12 @@
 import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { assignPaymentToInvoice } from '../src/modules/payments/payments.service.js';
+import {
+  assignPaymentToInvoice,
+  escapeCsvField,
+  exportPaymentsCsv,
+  PAYMENTS_CSV_HEADERS,
+} from '../src/modules/payments/payments.service.js';
 import {
   BadRequestError,
   ConflictError,
@@ -220,6 +225,304 @@ describe('Step 99: Manual Payment Assignment Service & POST /api/v1/payments/:id
       });
       expect(okRes.status).toBe(200);
       expect(assignMock).toHaveBeenCalledWith(merchantAId, paymentId, invoiceId);
+    });
+  });
+});
+
+describe('Issue #2: Merchant Payment History CSV Export & GET /api/v1/payments/export/csv', () => {
+  const merchantAId = '11111111-1111-4111-8111-111111111111';
+  const merchantBId = '22222222-2222-4222-8222-222222222222';
+  const senderA = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN';
+  const txHashA = 'a'.repeat(64);
+  const txHashB = 'b'.repeat(64);
+
+  describe('escapeCsvField (RFC-4180 & Formula Injection Neutralization)', () => {
+    it('returns plain values unchanged and empty string for null/undefined', () => {
+      expect(escapeCsvField('INV-1001')).toBe('INV-1001');
+      expect(escapeCsvField(0)).toBe('0');
+      expect(escapeCsvField(null)).toBe('');
+      expect(escapeCsvField(undefined)).toBe('');
+    });
+
+    it('escapes commas, double quotes, and newlines per RFC-4180', () => {
+      expect(escapeCsvField('INV,1001')).toBe('"INV,1001"');
+      expect(escapeCsvField('INV "PRO" 1')).toBe('"INV ""PRO"" 1"');
+      expect(escapeCsvField('line1\nline2')).toBe('"line1\nline2"');
+      expect(escapeCsvField('line1\r\nline2')).toBe('"line1\r\nline2"');
+    });
+
+    it('neutralizes CSV formula injection payloads (=, +, -, @, leading tab/CR)', () => {
+      expect(escapeCsvField('=SUM(A1:A10)')).toBe("'=SUM(A1:A10)");
+      expect(escapeCsvField("+cmd|' /C calc'!A0")).toBe("'+cmd|' /C calc'!A0");
+      expect(escapeCsvField('-2+3')).toBe("'-2+3");
+      expect(escapeCsvField('@SUM(1+1)')).toBe("'@SUM(1+1)");
+      expect(escapeCsvField('\t=1+1')).toBe("'\t=1+1");
+      expect(escapeCsvField('  =HYPERLINK("http://evil.test","click")')).toBe(
+        '"\'  =HYPERLINK(""http://evil.test"",""click"")"',
+      );
+    });
+  });
+
+  describe('exportPaymentsCsv service', () => {
+    it('returns header-only CSV when merchant has no payments', async () => {
+      const findMany = vi.fn().mockResolvedValue([]);
+      const mockPrisma = { payment: { findMany } } as unknown as typeof prisma;
+
+      const csv = await exportPaymentsCsv(merchantAId, undefined, mockPrisma);
+
+      expect(csv).toBe(`${PAYMENTS_CSV_HEADERS.join(',')}\r\n`);
+      expect(findMany).toHaveBeenCalledWith({
+        where: { invoice: { merchantId: merchantAId } },
+        include: { invoice: { select: { reference: true, merchantId: true } } },
+        orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+      });
+    });
+
+    it('exports formatted rows with exact columns, escaping, and formula neutralization', async () => {
+      const createdAt = new Date('2026-12-31T10:15:30.000Z');
+      const findMany = vi.fn().mockResolvedValue([
+        {
+          id: 'pay-1',
+          invoiceId: 'inv-1',
+          txHash: txHashA,
+          operationIndex: 0,
+          senderAddress: senderA,
+          amount: '125.5',
+          assetCode: 'USDC',
+          assetIssuer: TESTNET_USDC_ISSUER,
+          memoReceived: 'INV-001',
+          matchResult: 'MATCHED',
+          ledger: 700001n,
+          timestamp: createdAt,
+          createdAt,
+          invoice: { reference: 'INV-001', merchantId: merchantAId },
+        },
+        {
+          id: 'pay-2',
+          invoiceId: 'inv-2',
+          txHash: txHashB,
+          operationIndex: 2,
+          senderAddress: senderA,
+          amount: '42.0000000',
+          assetCode: 'XLM',
+          assetIssuer: null,
+          memoReceived: '=CMD("calc"),"test"',
+          matchResult: 'UNDERPAID',
+          ledger: 700002n,
+          timestamp: createdAt,
+          createdAt,
+          invoice: { reference: '=CMD("calc"),"test"', merchantId: merchantAId },
+        },
+      ]);
+      const mockPrisma = { payment: { findMany } } as unknown as typeof prisma;
+
+      const csv = await exportPaymentsCsv(merchantAId, undefined, mockPrisma);
+      const lines = csv.trimEnd().split('\r\n');
+
+      expect(lines).toHaveLength(3);
+      expect(lines[0]).toBe(
+        'id,invoice_reference,tx_hash,operation_index,sender_address,amount,asset_code,match_result,created_at',
+      );
+      expect(lines[1]).toBe(
+        `pay-1,INV-001,${txHashA},0,${senderA},125.5000000,USDC,MATCHED,2026-12-31T10:15:30.000Z`,
+      );
+      expect(lines[2]).toBe(
+        `pay-2,"'=CMD(""calc""),""test""",${txHashB},2,${senderA},42.0000000,XLM,UNDERPAID,2026-12-31T10:15:30.000Z`,
+      );
+    });
+
+    it('enforces strict tenant isolation and excludes other merchants or unassigned payments', async () => {
+      const createdAt = new Date('2026-12-31T11:00:00.000Z');
+      const findMany = vi.fn().mockResolvedValue([
+        {
+          id: 'pay-merchant-a',
+          invoiceId: 'inv-a',
+          txHash: txHashA,
+          operationIndex: 0,
+          senderAddress: senderA,
+          amount: '10.0000000',
+          assetCode: 'XLM',
+          assetIssuer: null,
+          memoReceived: 'INV-A',
+          matchResult: 'MATCHED',
+          ledger: 700010n,
+          timestamp: createdAt,
+          createdAt,
+          invoice: { reference: 'INV-A', merchantId: merchantAId },
+        },
+        {
+          id: 'pay-merchant-b-leak',
+          invoiceId: 'inv-b',
+          txHash: txHashB,
+          operationIndex: 1,
+          senderAddress: senderA,
+          amount: '999.0000000',
+          assetCode: 'USDC',
+          assetIssuer: TESTNET_USDC_ISSUER,
+          memoReceived: 'INV-B',
+          matchResult: 'MATCHED',
+          ledger: 700011n,
+          timestamp: createdAt,
+          createdAt,
+          invoice: { reference: 'INV-B', merchantId: merchantBId },
+        },
+        {
+          id: 'pay-unassigned',
+          invoiceId: null,
+          txHash: 'c'.repeat(64),
+          operationIndex: 0,
+          senderAddress: senderA,
+          amount: '5.0000000',
+          assetCode: 'XLM',
+          assetIssuer: null,
+          memoReceived: null,
+          matchResult: 'NO_MEMO',
+          ledger: 700012n,
+          timestamp: createdAt,
+          createdAt,
+          invoice: null,
+        },
+      ]);
+      const mockPrisma = { payment: { findMany } } as unknown as typeof prisma;
+
+      const csv = await exportPaymentsCsv(merchantAId, undefined, mockPrisma);
+      const lines = csv.trimEnd().split('\r\n');
+
+      expect(lines).toHaveLength(2);
+      expect(csv).toContain('pay-merchant-a');
+      expect(csv).not.toContain('pay-merchant-b-leak');
+      expect(csv).not.toContain('pay-unassigned');
+    });
+
+    it('applies optional date-range, assetCode, and matchResult filters and rejects invalid inputs', async () => {
+      const findMany = vi.fn().mockResolvedValue([]);
+      const mockPrisma = { payment: { findMany } } as unknown as typeof prisma;
+
+      const from = '2026-12-01T00:00:00.000Z';
+      const to = '2026-12-31T23:59:59.000Z';
+
+      await exportPaymentsCsv(
+        merchantAId,
+        { from, to, assetCode: 'usdc', matchResult: 'MATCHED' },
+        mockPrisma,
+      );
+
+      expect(findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            invoice: { merchantId: merchantAId },
+            assetCode: 'USDC',
+            matchResult: 'MATCHED',
+            createdAt: { gte: new Date(from), lte: new Date(to) },
+          },
+        }),
+      );
+
+      await expect(exportPaymentsCsv('', undefined, mockPrisma)).rejects.toThrow(BadRequestError);
+      await expect(
+        exportPaymentsCsv(merchantAId, { from: to, to: from }, mockPrisma),
+      ).rejects.toThrow(BadRequestError);
+    });
+  });
+
+  describe('HTTP Integration: GET /api/v1/payments/export/csv', () => {
+    let server: http.Server;
+    let baseUrl: string;
+    const exportMock = vi.fn();
+
+    beforeAll(async () => {
+      const authProvider: IAuthProvider = {
+        mode: 'api_key',
+        authenticate: vi.fn(async ({ apiKey }) => {
+          if (apiKey === 'merchant-a-key') {
+            return {
+              authUserId: 'auth-a',
+              email: 'a@test.io',
+              merchantId: merchantAId,
+              role: 'merchant',
+            };
+          }
+          if (apiKey === 'merchant-b-key') {
+            return {
+              authUserId: 'auth-b',
+              email: 'b@test.io',
+              merchantId: merchantBId,
+              role: 'merchant',
+            };
+          }
+          return null;
+        }),
+        verifyApiKey: vi.fn().mockResolvedValue(null),
+        verifyToken: vi.fn().mockResolvedValue(null),
+      };
+
+      const app = createApp({
+        authProvider,
+        paymentsService: {
+          assignPaymentToInvoice: vi.fn(),
+          exportPaymentsCsv: exportMock,
+        },
+      });
+
+      await new Promise<void>((resolve) => {
+        server = app.listen(0, '127.0.0.1', () => {
+          const addr = server.address() as AddressInfo;
+          baseUrl = `http://127.0.0.1:${addr.port}`;
+          resolve();
+        });
+      });
+    });
+
+    afterAll(async () => {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    });
+
+    it('rejects unauthenticated requests with 401 and invalid query params with 400', async () => {
+      const unauth = await fetch(`${baseUrl}/api/v1/payments/export/csv`);
+      expect(unauth.status).toBe(401);
+
+      const badDate = await fetch(`${baseUrl}/api/v1/payments/export/csv?from=not-a-date`, {
+        headers: { 'X-API-Key': 'merchant-a-key' },
+      });
+      expect(badDate.status).toBe(400);
+
+      const invertedRange = await fetch(
+        `${baseUrl}/api/v1/payments/export/csv?from=2026-12-31T00:00:00Z&to=2026-12-01T00:00:00Z`,
+        { headers: { 'X-API-Key': 'merchant-a-key' } },
+      );
+      expect(invertedRange.status).toBe(400);
+    });
+
+    it('returns text/csv attachment with tenant-scoped data and forwards validated filters', async () => {
+      const sampleCsv = `${PAYMENTS_CSV_HEADERS.join(',')}\r\npay-1,INV-A,${txHashA},0,${senderA},50.0000000,USDC,MATCHED,2026-12-31T10:00:00.000Z\r\n`;
+      exportMock.mockResolvedValueOnce(sampleCsv);
+
+      const res = await fetch(
+        `${baseUrl}/api/v1/payments/export/csv?assetCode=usdc&matchResult=MATCHED&from=2026-12-01T00:00:00Z&to=2026-12-31T23:59:59Z`,
+        { headers: { 'X-API-Key': 'merchant-a-key' } },
+      );
+
+      expect(res.status).toBe(200);
+      expect(res.headers.get('content-type')).toContain('text/csv');
+      expect(res.headers.get('content-disposition')).toBe(
+        'attachment; filename="payments-export.csv"',
+      );
+      expect(res.headers.get('cache-control')).toBe('no-store');
+      expect(await res.text()).toBe(sampleCsv);
+      expect(exportMock).toHaveBeenCalledWith(merchantAId, {
+        assetCode: 'USDC',
+        matchResult: 'MATCHED',
+        from: '2026-12-01T00:00:00Z',
+        to: '2026-12-31T23:59:59Z',
+      });
+
+      // Merchant B receives its own scoped call
+      exportMock.mockResolvedValueOnce(`${PAYMENTS_CSV_HEADERS.join(',')}\r\n`);
+      const resB = await fetch(`${baseUrl}/api/v1/payments/export/csv`, {
+        headers: { 'X-API-Key': 'merchant-b-key' },
+      });
+      expect(resB.status).toBe(200);
+      expect(exportMock).toHaveBeenLastCalledWith(merchantBId, {});
     });
   });
 });

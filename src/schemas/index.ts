@@ -18,7 +18,7 @@
 import { z } from 'zod';
 import { isValidStellarAddress } from '../utils/stellarAddress.util.js';
 import { toDecimal } from '../utils/amount.util.js';
-import { INVOICE_STATUSES } from '../types/index.js';
+import { INVOICE_STATUSES, PAYMENT_MATCH_RESULTS } from '../types/index.js';
 
 export const StellarAddressSchema = z
   .string()
@@ -125,5 +125,26 @@ export const AssignPaymentSchema = z.object({
   invoiceId: z.string().uuid('Invalid target invoice UUID'),
 });
 
+export const ExportPaymentsCsvQuerySchema = z
+  .object({
+    from: z.string().datetime({ message: 'from must be a valid ISO-8601 datetime' }).optional(),
+    to: z.string().datetime({ message: 'to must be a valid ISO-8601 datetime' }).optional(),
+    assetCode: z
+      .string()
+      .trim()
+      .toUpperCase()
+      .regex(/^[A-Z0-9]{1,12}$/, 'Asset code must be 1-12 alphanumeric characters')
+      .optional(),
+    matchResult: z.enum(PAYMENT_MATCH_RESULTS).optional(),
+  })
+  .refine(
+    (data) => !(data.from && data.to) || new Date(data.from).getTime() <= new Date(data.to).getTime(),
+    {
+      message: '"from" datetime must be earlier than or equal to "to" datetime',
+      path: ['from'],
+    },
+  );
+
 export type AssignPaymentInput = z.infer<typeof AssignPaymentSchema>;
+export type ExportPaymentsCsvQueryInput = z.infer<typeof ExportPaymentsCsvQuerySchema>;
 

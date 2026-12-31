@@ -21,8 +21,16 @@
 import { Router } from 'express';
 import { IAuthProvider } from '../auth/auth.interface.js';
 import { createAuthMiddleware } from '../../middleware/auth.middleware.js';
-import { validateBody, validateParams } from '../../middleware/validate.middleware.js';
-import { AssignPaymentSchema, UuidParamSchema } from '../../schemas/index.js';
+import {
+  validateBody,
+  validateParams,
+  validateQuery,
+} from '../../middleware/validate.middleware.js';
+import {
+  AssignPaymentSchema,
+  ExportPaymentsCsvQuerySchema,
+  UuidParamSchema,
+} from '../../schemas/index.js';
 import {
   createPaymentsController,
   PaymentsServiceDeps,
@@ -42,6 +50,12 @@ export function createPaymentsRouter(options: CreatePaymentsRouterOptions = {}):
   const controller = createPaymentsController(options.paymentsService);
 
   router.use(guard);
+
+  router.get(
+    '/export/csv',
+    validateQuery(ExportPaymentsCsvQuerySchema),
+    controller.exportPaymentsCsvHandler,
+  );
 
   router.post(
     '/:id/assign',

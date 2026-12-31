@@ -39,6 +39,56 @@ export interface AssignPaymentResultDTO {
   invoice: InvoiceDTO;
 }
 
+export interface PaymentCsvExportFilter {
+  from?: string | Date;
+  to?: string | Date;
+  assetCode?: string;
+  matchResult?: PaymentMatchResult;
+}
+
+export const PAYMENTS_CSV_HEADERS = [
+  'id',
+  'invoice_reference',
+  'tx_hash',
+  'operation_index',
+  'sender_address',
+  'amount',
+  'asset_code',
+  'match_result',
+  'created_at',
+] as const;
+
+interface RawExportablePaymentRow extends RawPaymentRow {
+  invoice: {
+    reference: string;
+    merchantId?: string;
+  } | null;
+}
+
+const FORMULA_TRIGGER_PATTERN = /^[\t\r\n ]*[=+\-@]|^[\t\r]/;
+
+/**
+ * Escapes a single CSV field according to RFC-4180 and neutralizes spreadsheet
+ * formula injection (=, +, -, @, leading tab/CR) by prefixing a single quote.
+ */
+export function escapeCsvField(value: string | number | null | undefined): string {
+  if (value === null || value === undefined) {
+    return '';
+  }
+
+  let text = String(value);
+
+  if (FORMULA_TRIGGER_PATTERN.test(text)) {
+    text = `'${text}`;
+  }
+
+  if (/[",\r\n]/.test(text)) {
+    return `"${text.replace(/"/g, '""')}"`;
+  }
+
+  return text;
+}
+
 interface RawPaymentRow {
   id: string;
   invoiceId: string | null;
@@ -230,4 +280,110 @@ export async function assignPaymentToInvoice(
       invoice: toInvoiceDTO(updatedInvoice),
     };
   });
+}
+
+/**
+ * Exports a merchant's payment history as RFC-4180 CSV for accounting and tax reconciliation.
+ * Enforces strict tenant isolation so Merchant A can never export Merchant B's payments.
+ */
+export async function exportPaymentsCsv(
+  merchantId: string,
+  filter: PaymentCsvExportFilter = {},
+  client: typeof prisma = prisma,
+): Promise<string> {
+  if (!merchantId || merchantId.trim() === '') {
+    throw new BadRequestError('Merchant ID is required.');
+  }
+
+  const scopedMerchantId = merchantId.trim();
+
+  const fromDate = filter.from ? new Date(filter.from) : undefined;
+  const toDate = filter.to ? new Date(filter.to) : undefined;
+
+  if (fromDate && Number.isNaN(fromDate.getTime())) {
+    throw new BadRequestError('Invalid "from" date filter.');
+  }
+  if (toDate && Number.isNaN(toDate.getTime())) {
+    throw new BadRequestError('Invalid "to" date filter.');
+  }
+  if (fromDate && toDate && fromDate.getTime() > toDate.getTime()) {
+    throw new BadRequestError('"from" date must be earlier than or equal to "to" date.');
+  }
+
+  const createdAtFilter: { gte?: Date; lte?: Date } = {};
+  if (fromDate) {
+    createdAtFilter.gte = fromDate;
+  }
+  if (toDate) {
+    createdAtFilter.lte = toDate;
+  }
+
+  const where: Record<string, unknown> = {
+    invoice: {
+      merchantId: scopedMerchantId,
+    },
+  };
+
+  if (filter.assetCode && filter.assetCode.trim() !== '') {
+    where.assetCode = filter.assetCode.trim().toUpperCase();
+  }
+  if (filter.matchResult) {
+    where.matchResult = filter.matchResult;
+  }
+  if (Object.keys(createdAtFilter).length > 0) {
+    where.createdAt = createdAtFilter;
+  }
+
+  const rows = (await client.payment.findMany({
+    where,
+    include: {
+      invoice: {
+        select: {
+          reference: true,
+          merchantId: true,
+        },
+      },
+    },
+    orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+  })) as unknown as RawExportablePaymentRow[];
+
+  const headerLine = PAYMENTS_CSV_HEADERS.join(',');
+  const dataLines: string[] = [];
+
+  for (const row of rows) {
+    // Defense-in-depth tenant isolation check
+    if (
+      !row.invoice ||
+      (row.invoice.merchantId !== undefined && row.invoice.merchantId !== scopedMerchantId)
+    ) {
+      continue;
+    }
+
+    const createdAtIso =
+      row.createdAt instanceof Date ? row.createdAt.toISOString() : String(row.createdAt);
+
+    const fields = [
+      row.id,
+      row.invoice.reference,
+      row.txHash,
+      row.operationIndex,
+      row.senderAddress,
+      formatStellarAmount(row.amount.toString()),
+      row.assetCode,
+      row.matchResult,
+      createdAtIso,
+    ];
+
+    dataLines.push(fields.map((field) => escapeCsvField(field)).join(','));
+  }
+
+  logger.info(
+    {
+      merchantId: scopedMerchantId,
+      rowCount: dataLines.length,
+    },
+    'Exported merchant payment history to CSV',
+  );
+
+  return [headerLine, ...dataLines].join('\r\n') + '\r\n';
 }
