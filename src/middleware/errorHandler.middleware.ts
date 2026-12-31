@@ -45,6 +45,7 @@ const HTTP_ERROR_LABELS: Record<number, string> = {
   403: 'Forbidden',
   404: 'Not Found',
   409: 'Conflict',
+  410: 'Gone',
   422: 'Unprocessable Entity',
   429: 'Too Many Requests',
   500: 'Internal Server Error',
@@ -100,6 +101,12 @@ export class NotFoundError extends AppError {
 export class ConflictError extends AppError {
   constructor(message = 'Resource conflict', details?: Record<string, unknown>) {
     super(409, message, details);
+  }
+}
+
+export class GoneError extends AppError {
+  constructor(message = 'Resource is no longer available', details?: Record<string, unknown>) {
+    super(410, message, details);
   }
 }
 

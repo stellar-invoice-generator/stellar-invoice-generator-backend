@@ -33,6 +33,16 @@ export const InvoiceReferenceParamSchema = z.object({
   reference: z.string().trim().min(3, 'Invoice reference is required').max(28),
 });
 
+export const InvoiceQrQuerySchema = z.object({
+  format: z
+    .preprocess(
+      (val) => (typeof val === 'string' ? val.trim().toLowerCase() : val),
+      z.enum(['svg', 'png']).default('svg'),
+    ),
+});
+
+export type InvoiceQrQueryInput = z.infer<typeof InvoiceQrQuerySchema>;
+
 export const InvoiceItemSchema = z.object({
   description: z.string().trim().min(1, 'Line item description is required').max(255),
   quantity: z.number().int().positive('Line item quantity must be a positive integer'),

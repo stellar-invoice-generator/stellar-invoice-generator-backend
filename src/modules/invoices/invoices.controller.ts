@@ -37,6 +37,12 @@ import {
   listInvoices,
   ListInvoicesFilter,
 } from './invoices.service.js';
+import {
+  QR_CACHE_CONTROL,
+  QrFormat,
+  renderSep7QrCode,
+  resolveInvoiceSep7Uri,
+} from './qrCode.service.js';
 
 export interface InvoicesServiceDeps {
   createInvoice: (merchantId: string, dto: CreateInvoiceDTO) => Promise<InvoiceDTO>;
@@ -131,12 +137,33 @@ export function createInvoicesController(
     }
   }
 
+  async function getPublicInvoiceQrHandler(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    try {
+      const publicInvoice = await service.getPublicInvoiceByReference(req.params.reference);
+      const sep7Uri = resolveInvoiceSep7Uri(publicInvoice);
+      const rawFormat = req.query.format;
+      const format: QrFormat = rawFormat === 'png' ? 'png' : 'svg';
+      const rendered = await renderSep7QrCode(sep7Uri, format);
+
+      res.setHeader('Content-Type', rendered.contentType);
+      res.setHeader('Cache-Control', QR_CACHE_CONTROL);
+      res.status(200).send(rendered.body);
+    } catch (error) {
+      next(error);
+    }
+  }
+
   return {
     createInvoiceHandler,
     listInvoicesHandler,
     getInvoiceHandler,
     cancelInvoiceHandler,
     getPublicInvoiceHandler,
+    getPublicInvoiceQrHandler,
   };
 }
 
@@ -147,3 +174,4 @@ export const listInvoicesHandler = defaultController.listInvoicesHandler;
 export const getInvoiceHandler = defaultController.getInvoiceHandler;
 export const cancelInvoiceHandler = defaultController.cancelInvoiceHandler;
 export const getPublicInvoiceHandler = defaultController.getPublicInvoiceHandler;
+export const getPublicInvoiceQrHandler = defaultController.getPublicInvoiceQrHandler;

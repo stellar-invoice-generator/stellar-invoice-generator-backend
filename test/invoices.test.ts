@@ -8,8 +8,14 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import {
   CreateInvoiceSchema,
+  InvoiceQrQuerySchema,
   ListInvoicesQuerySchema,
 } from '../src/schemas/index.js';
+import {
+  QR_CACHE_CONTROL,
+  renderSep7QrCode,
+  resolveInvoiceSep7Uri,
+} from '../src/modules/invoices/qrCode.service.js';
 import {
   MAX_REFERENCE_ATTEMPTS,
   generateUniqueReference,
@@ -22,6 +28,7 @@ import {
 import {
   BadRequestError,
   ConflictError,
+  GoneError,
   NotFoundError,
 } from '../src/middleware/errorHandler.middleware.js';
 import { createRateLimiter } from '../src/middleware/rateLimit.middleware.js';
@@ -545,5 +552,165 @@ describe('Step 59–62: Invoices HTTP Integration & Public Rate Limiting', () =>
     // 4th request hits rate limit -> 429 Too Many Requests
     const r4 = await fetch(`${baseUrl}/api/v1/invoices/public/${created.reference}`);
     expect(r4.status).toBe(429);
+  });
+});
+
+describe('SEP-7 QR Code SVG & PNG Endpoint (Issue #7)', () => {
+  const wallet = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
+  const PNG_MAGIC_BYTES = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+
+  let server: http.Server;
+  let baseUrl: string;
+
+  const sampleInvoices = new Map<string, { status: InvoiceStatus; paymentLink: string | null }>([
+    [
+      'INV-QR0001',
+      {
+        status: 'PENDING',
+        paymentLink: `web+stellar:pay?destination=${wallet}&amount=42.5000000&memo=INV-QR0001&memo_type=MEMO_TEXT`,
+      },
+    ],
+    [
+      'INV-QRCANC',
+      {
+        status: 'CANCELLED',
+        paymentLink: `web+stellar:pay?destination=${wallet}&amount=10.0000000&memo=INV-QRCANC&memo_type=MEMO_TEXT`,
+      },
+    ],
+    [
+      'INV-QREXPR',
+      {
+        status: 'EXPIRED',
+        paymentLink: `web+stellar:pay?destination=${wallet}&amount=10.0000000&memo=INV-QREXPR&memo_type=MEMO_TEXT`,
+      },
+    ],
+  ]);
+
+  beforeAll(async () => {
+    const app = createApp({
+      publicRateLimiter: createRateLimiter({ windowMs: 60_000, max: 10 }),
+      invoicesService: {
+        createInvoice: vi.fn(),
+        getInvoiceById: vi.fn(),
+        listInvoices: vi.fn(),
+        cancelInvoice: vi.fn(),
+        getPublicInvoiceByReference: async (reference) => {
+          const key = reference.trim().toUpperCase();
+          const entry = sampleInvoices.get(key);
+          if (!entry) {
+            throw new NotFoundError('Invoice not found.');
+          }
+          return {
+            reference: key,
+            amount: '42.5000000',
+            amountPaid: '0.0000000',
+            remainingBalance: '42.5000000',
+            assetCode: 'XLM',
+            assetIssuer: null,
+            description: 'QR Test Invoice',
+            dueDate: new Date('2027-01-15T12:00:00Z'),
+            status: entry.status,
+            paymentLink: entry.paymentLink,
+            paidDate: null,
+            merchant: { businessName: 'Stellar Studio', walletAddress: wallet },
+          };
+        },
+      },
+    });
+
+    await new Promise<void>((resolve) => {
+      server = app.listen(0, '127.0.0.1', () => {
+        const addr = server.address() as AddressInfo;
+        baseUrl = `http://127.0.0.1:${addr.port}`;
+        resolve();
+      });
+    });
+  });
+
+  afterAll(async () => {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  it('validates format query parameter with default svg and rejects unsupported formats', () => {
+    expect(InvoiceQrQuerySchema.parse({})).toEqual({ format: 'svg' });
+    expect(InvoiceQrQuerySchema.parse({ format: 'svg' })).toEqual({ format: 'svg' });
+    expect(InvoiceQrQuerySchema.parse({ format: 'PNG' })).toEqual({ format: 'png' });
+    expect(() => InvoiceQrQuerySchema.parse({ format: 'jpg' })).toThrow();
+  });
+
+  it('renders valid SVG markup and PNG magic bytes for a SEP-7 URI', async () => {
+    const uri = `web+stellar:pay?destination=${wallet}&amount=42.5000000&memo=INV-QR0001&memo_type=MEMO_TEXT`;
+
+    const svgResult = await renderSep7QrCode(uri, 'svg');
+    expect(svgResult.contentType).toBe('image/svg+xml; charset=utf-8');
+    expect(typeof svgResult.body).toBe('string');
+    expect(svgResult.body as string).toContain('<svg');
+    expect(svgResult.body as string).toContain('</svg>');
+
+    const pngResult = await renderSep7QrCode(uri, 'png');
+    expect(pngResult.contentType).toBe('image/png');
+    expect(Buffer.isBuffer(pngResult.body)).toBe(true);
+    const pngBuf = pngResult.body as Buffer;
+    expect(Array.from(pngBuf.subarray(0, 8))).toEqual(PNG_MAGIC_BYTES);
+    expect(pngBuf.length).toBeGreaterThan(100);
+
+    await expect(renderSep7QrCode('https://example.com', 'svg')).rejects.toThrow(BadRequestError);
+  });
+
+  it('rejects CANCELLED and EXPIRED invoices with GoneError in resolveInvoiceSep7Uri', () => {
+    const baseInvoice = {
+      reference: 'INV-TEST01',
+      amount: '10.0000000',
+      amountPaid: '0.0000000',
+      remainingBalance: '10.0000000',
+      assetCode: 'XLM',
+      assetIssuer: null,
+      description: 'Test',
+      dueDate: new Date('2027-01-15T12:00:00Z'),
+      paymentLink: `web+stellar:pay?destination=${wallet}&amount=10.0000000&memo=INV-TEST01&memo_type=MEMO_TEXT`,
+      paidDate: null,
+      merchant: { businessName: 'Stellar Studio', walletAddress: wallet },
+    };
+
+    expect(() => resolveInvoiceSep7Uri({ ...baseInvoice, status: 'CANCELLED' })).toThrow(GoneError);
+    expect(() => resolveInvoiceSep7Uri({ ...baseInvoice, status: 'EXPIRED' })).toThrow(GoneError);
+    expect(resolveInvoiceSep7Uri({ ...baseInvoice, status: 'PENDING' })).toBe(
+      baseInvoice.paymentLink,
+    );
+  });
+
+  it('GET /api/v1/invoices/public/:reference/qr?format=svg returns valid SVG and Cache-Control header', async () => {
+    const res = await fetch(`${baseUrl}/api/v1/invoices/public/INV-QR0001/qr?format=svg`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toContain('image/svg+xml');
+    expect(res.headers.get('cache-control')).toBe(QR_CACHE_CONTROL);
+
+    const svg = await res.text();
+    expect(svg).toContain('<svg');
+    expect(svg).toContain('</svg>');
+  });
+
+  it('GET /api/v1/invoices/public/:reference/qr?format=png returns valid PNG magic bytes and Cache-Control header', async () => {
+    const res = await fetch(`${baseUrl}/api/v1/invoices/public/INV-QR0001/qr?format=png`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toBe('image/png');
+    expect(res.headers.get('cache-control')).toBe(QR_CACHE_CONTROL);
+
+    const buf = Buffer.from(await res.arrayBuffer());
+    expect(Array.from(buf.subarray(0, 8))).toEqual(PNG_MAGIC_BYTES);
+  });
+
+  it('returns 404 for unknown reference, 410 Gone for CANCELLED/EXPIRED, and 400 for invalid format', async () => {
+    const notFound = await fetch(`${baseUrl}/api/v1/invoices/public/INV-NOPE99/qr?format=svg`);
+    expect(notFound.status).toBe(404);
+
+    const cancelled = await fetch(`${baseUrl}/api/v1/invoices/public/INV-QRCANC/qr?format=svg`);
+    expect(cancelled.status).toBe(410);
+
+    const expired = await fetch(`${baseUrl}/api/v1/invoices/public/INV-QREXPR/qr?format=png`);
+    expect(expired.status).toBe(410);
+
+    const badFormat = await fetch(`${baseUrl}/api/v1/invoices/public/INV-QR0001/qr?format=gif`);
+    expect(badFormat.status).toBe(400);
   });
 });

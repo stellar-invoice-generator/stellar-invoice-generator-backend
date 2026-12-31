@@ -34,6 +34,7 @@ import {
 } from '../../middleware/validate.middleware.js';
 import {
   CreateInvoiceSchema,
+  InvoiceQrQuerySchema,
   InvoiceReferenceParamSchema,
   ListInvoicesQuerySchema,
   UuidParamSchema,
@@ -59,7 +60,15 @@ export function createInvoicesRouter(options: CreateInvoicesRouterOptions = {}):
   const controller = createInvoicesController(options.invoicesService);
   const rateLimiter = options.publicRateLimiter ?? createRateLimiter();
 
-  // Step 61: Unauthenticated rate-limited public checkout lookup (must precede /:id)
+  // Step 61: Unauthenticated rate-limited public checkout & SEP-7 QR endpoints (must precede /:id)
+  router.get(
+    '/public/:reference/qr',
+    rateLimiter,
+    validateParams(InvoiceReferenceParamSchema),
+    validateQuery(InvoiceQrQuerySchema),
+    controller.getPublicInvoiceQrHandler,
+  );
+
   router.get(
     '/public/:reference',
     rateLimiter,
