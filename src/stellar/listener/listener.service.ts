@@ -23,6 +23,10 @@
 
 import { envConfig } from '../../config/env.js';
 import { prisma } from '../../config/prisma.js';
+import {
+  EmailService,
+  getEmailService,
+} from '../../modules/notifications/email.service.js';
 import { InvoiceStatus } from '../../types/index.js';
 import { formatStellarAmount } from '../../utils/amount.util.js';
 import { deriveMuxedAddress, isValidMuxedId } from '../../utils/muxedAccount.util.js';
@@ -210,6 +214,76 @@ async function advanceStreamCursor(
 }
 
 /**
+ * Dispatches a payment confirmation email strictly outside the settlement DB transaction.
+ * Any lookup or provider failure is caught and logged so settlement is never rolled back.
+ */
+async function dispatchSettlementEmailSafely(
+  payment: NormalizedChainPayment,
+  evaluation: MatcherEvaluationResult,
+  client: typeof prisma,
+  emailService?: Pick<EmailService, 'sendInvoicePaidNotification'>,
+): Promise<void> {
+  if (
+    !evaluation.invoiceId ||
+    (evaluation.newInvoiceStatus !== 'PAID' && evaluation.newInvoiceStatus !== 'OVERPAID')
+  ) {
+    return;
+  }
+
+  if (!client.invoice || typeof client.invoice.findUnique !== 'function') {
+    return;
+  }
+
+  try {
+    const invoice = await client.invoice.findUnique({
+      where: { id: evaluation.invoiceId },
+      select: {
+        id: true,
+        reference: true,
+        amount: true,
+        amountPaid: true,
+        assetCode: true,
+        paidDate: true,
+        customer: { select: { name: true, email: true } },
+        merchant: { select: { businessName: true, email: true } },
+      },
+    });
+
+    const recipientEmail = invoice?.customer?.email ?? invoice?.merchant?.email;
+    if (!invoice || !recipientEmail) {
+      return;
+    }
+
+    const notifier = emailService ?? getEmailService();
+    await notifier.sendInvoicePaidNotification({
+      to: recipientEmail,
+      invoiceId: invoice.id,
+      reference: invoice.reference,
+      merchantBusinessName: invoice.merchant?.businessName ?? 'StellarInvoice Merchant',
+      customerName: invoice.customer?.name ?? null,
+      amount: formatStellarAmount(invoice.amount.toString()),
+      amountPaid: formatStellarAmount(
+        (evaluation.newTotalPaid ?? invoice.amountPaid).toString(),
+      ),
+      assetCode: invoice.assetCode,
+      status: evaluation.newInvoiceStatus,
+      txHash: payment.txHash,
+      paidAt: evaluation.paidDate ?? invoice.paidDate ?? payment.timestamp,
+      network: envConfig.STELLAR_NETWORK,
+    });
+  } catch (error) {
+    logger.error(
+      {
+        invoiceId: evaluation.invoiceId,
+        txHash: payment.txHash,
+        err: error instanceof Error ? error.message : String(error),
+      },
+      'Post-settlement payment confirmation email failed; settlement remains committed',
+    );
+  }
+}
+
+/**
  * Step 87 & 88: Atomically persists an incoming payment, updates the matched Invoice
  * (amountPaid, status, paidDate), and advances ListenerState.lastCursor inside
  * a single Prisma database transaction. Gracefully handles P2002 duplicate constraint
@@ -219,6 +293,7 @@ export async function processIncomingPayment(
   payment: NormalizedChainPayment,
   streamName: string = DEFAULT_STREAM_NAME,
   client: typeof prisma = prisma,
+  emailService?: Pick<EmailService, 'sendInvoicePaidNotification'>,
 ): Promise<ProcessPaymentOutcome> {
   // Fast pre-check before opening a transaction
   const alreadyProcessed = await isPaymentAlreadyProcessed(
@@ -231,8 +306,9 @@ export async function processIncomingPayment(
     return { status: 'duplicate', skipped: true };
   }
 
+  let outcome: ProcessPaymentOutcome;
   try {
-    return await client.$transaction(async (tx) => {
+    outcome = await client.$transaction(async (tx) => {
       const evaluation = await evaluateIncomingPayment(payment, tx);
 
       await tx.payment.create({
@@ -294,6 +370,13 @@ export async function processIncomingPayment(
     }
     throw error;
   }
+
+  // Dispatch confirmation email strictly after the DB transaction has committed
+  if (outcome.status === 'settled' && outcome.evaluation) {
+    await dispatchSettlementEmailSafely(payment, outcome.evaluation, client, emailService);
+  }
+
+  return outcome;
 }
 
 export const DEFAULT_MAX_RECONNECT_DELAY_MS = 60_000;

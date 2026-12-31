@@ -156,6 +156,30 @@ export const stellarEnvSchema = z.object({
 export type StellarEnv = z.infer<typeof stellarEnvSchema>;
 
 /**
+ * Email notification provider configuration schema.
+ * Defaults to ConsoleEmailProvider for local development; set EMAIL_PROVIDER=resend
+ * with RESEND_API_KEY in production.
+ */
+export const emailEnvSchema = z.object({
+  EMAIL_PROVIDER: z
+    .enum(['console', 'resend'])
+    .default('console'),
+  EMAIL_FROM: z
+    .string()
+    .min(1)
+    .default('StellarInvoice <notifications@stellarinvoice.local>'),
+  RESEND_API_KEY: z
+    .string()
+    .optional(),
+  RESEND_API_URL: z
+    .string()
+    .url('RESEND_API_URL must be a valid URL')
+    .default('https://api.resend.com/emails'),
+});
+
+export type EmailEnv = z.infer<typeof emailEnvSchema>;
+
+/**
  * Step 04: Full Application Environment Schema & Loader
  * Combines all individual schemas into a single validated configuration.
  * Provides fail-fast validation on startup with formatted human-readable diagnostic messages.
@@ -163,7 +187,8 @@ export type StellarEnv = z.infer<typeof stellarEnvSchema>;
 export const rawEnvSchema = serverEnvSchema
   .merge(databaseEnvSchema)
   .merge(authEnvBaseSchema)
-  .merge(stellarEnvSchema);
+  .merge(stellarEnvSchema)
+  .merge(emailEnvSchema);
 
 export const envSchema = rawEnvSchema.superRefine((data, ctx) => {
   if (data.AUTH_MODE === 'supabase' && !data.SUPABASE_URL) {

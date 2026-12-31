@@ -18,6 +18,10 @@
  */
 
 import { prisma } from '../config/prisma.js';
+import {
+  EmailService,
+  getEmailService,
+} from '../modules/notifications/email.service.js';
 import { formatStellarAmount } from '../utils/amount.util.js';
 import { logger } from '../utils/logger.util.js';
 
@@ -31,23 +35,27 @@ export interface ReminderInvoiceSummary {
   amountPaid: string;
   assetCode: string;
   dueDate: Date;
+  recipientEmail?: string | null;
 }
 
 export interface RemindersJobResult {
   reminderCount: number;
+  emailsSent: number;
+  emailsFailed: number;
   windowEnd: Date;
   invoices: ReminderInvoiceSummary[];
 }
 
 /**
- * Step 94: Finds unpaid invoices due within the next `windowHours` (default 24h)
- * and emits structured reminder logs.
+ * Step 94: Finds unpaid invoices due within the next `windowHours` (default 24h),
+ * emits structured reminder logs, and dispatches email reminders via EmailService.
  */
 export async function runRemindersJob(
   now: Date = new Date(),
   windowHours: number = DEFAULT_REMINDER_WINDOW_HOURS,
   client: Pick<typeof prisma, 'invoice'> = prisma,
   log: Pick<typeof logger, 'info' | 'debug'> = logger,
+  emailService?: Pick<EmailService, 'sendInvoiceReminderNotification'>,
 ): Promise<RemindersJobResult> {
   const windowEnd = new Date(now.getTime() + windowHours * 60 * 60 * 1000);
 
@@ -68,32 +76,81 @@ export async function runRemindersJob(
       amountPaid: true,
       assetCode: true,
       dueDate: true,
+      paymentLink: true,
+      customer: {
+        select: {
+          name: true,
+          email: true,
+        },
+      },
+      merchant: {
+        select: {
+          businessName: true,
+          email: true,
+        },
+      },
     },
   });
 
-  const summaries: ReminderInvoiceSummary[] = dueSoonRecords.map((rec) => ({
-    id: rec.id,
-    merchantId: rec.merchantId,
-    reference: rec.reference,
-    amount: formatStellarAmount(rec.amount.toString()),
-    amountPaid: formatStellarAmount(rec.amountPaid.toString()),
-    assetCode: rec.assetCode,
-    dueDate: rec.dueDate,
-  }));
+  const summaries: ReminderInvoiceSummary[] = [];
+  let emailsSent = 0;
+  let emailsFailed = 0;
+  let resolvedEmailService = emailService;
 
-  for (const invoice of summaries) {
+  for (const rec of dueSoonRecords) {
+    const formattedAmount = formatStellarAmount(rec.amount.toString());
+    const formattedPaid = formatStellarAmount(rec.amountPaid.toString());
+    const recipientEmail = rec.customer?.email ?? rec.merchant?.email ?? null;
+
+    const summary: ReminderInvoiceSummary = {
+      id: rec.id,
+      merchantId: rec.merchantId,
+      reference: rec.reference,
+      amount: formattedAmount,
+      amountPaid: formattedPaid,
+      assetCode: rec.assetCode,
+      dueDate: rec.dueDate,
+      ...(recipientEmail ? { recipientEmail } : {}),
+    };
+    summaries.push(summary);
+
     log.info(
       {
-        invoiceId: invoice.id,
-        merchantId: invoice.merchantId,
-        reference: invoice.reference,
-        amount: invoice.amount,
-        amountPaid: invoice.amountPaid,
-        assetCode: invoice.assetCode,
-        dueDate: invoice.dueDate.toISOString(),
+        invoiceId: summary.id,
+        merchantId: summary.merchantId,
+        reference: summary.reference,
+        amount: summary.amount,
+        amountPaid: summary.amountPaid,
+        assetCode: summary.assetCode,
+        dueDate: summary.dueDate.toISOString(),
+        recipientEmail,
       },
       'Invoice due within 24 hours — payment reminder triggered',
     );
+
+    if (recipientEmail) {
+      if (!resolvedEmailService) {
+        resolvedEmailService = getEmailService();
+      }
+      const dispatch = await resolvedEmailService.sendInvoiceReminderNotification({
+        to: recipientEmail,
+        invoiceId: summary.id,
+        reference: summary.reference,
+        merchantBusinessName: rec.merchant?.businessName ?? 'StellarInvoice Merchant',
+        customerName: rec.customer?.name ?? null,
+        amount: summary.amount,
+        amountPaid: summary.amountPaid,
+        assetCode: summary.assetCode,
+        dueDate: summary.dueDate,
+        paymentLink: rec.paymentLink ?? null,
+      });
+
+      if (dispatch.sent) {
+        emailsSent += 1;
+      } else {
+        emailsFailed += 1;
+      }
+    }
   }
 
   if (summaries.length === 0) {
@@ -105,6 +162,8 @@ export async function runRemindersJob(
 
   return {
     reminderCount: summaries.length,
+    emailsSent,
+    emailsFailed,
     windowEnd,
     invoices: summaries,
   };
