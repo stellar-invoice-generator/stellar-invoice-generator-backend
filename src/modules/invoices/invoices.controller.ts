@@ -37,6 +37,10 @@ import {
   listInvoices,
   ListInvoicesFilter,
 } from './invoices.service.js';
+import {
+  generateInvoiceReceipt,
+  InvoiceReceiptResult,
+} from './receipt.service.js';
 
 export interface InvoicesServiceDeps {
   createInvoice: (merchantId: string, dto: CreateInvoiceDTO) => Promise<InvoiceDTO>;
@@ -47,6 +51,10 @@ export interface InvoicesServiceDeps {
   ) => Promise<PaginatedResult<InvoiceDTO>>;
   cancelInvoice: (merchantId: string, invoiceId: string) => Promise<InvoiceDTO>;
   getPublicInvoiceByReference: (reference: string) => Promise<PublicInvoiceDTO>;
+  generateInvoiceReceipt?: (
+    merchantId: string,
+    invoiceId: string,
+  ) => Promise<InvoiceReceiptResult>;
 }
 
 /**
@@ -131,12 +139,35 @@ export function createInvoicesController(
     }
   }
 
+  async function getInvoiceReceiptHandler(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    try {
+      const merchantId = resolveAuthenticatedMerchantId(req);
+      const receiptFn = service.generateInvoiceReceipt ?? generateInvoiceReceipt;
+      const receipt = await receiptFn(merchantId, req.params.id);
+
+      res.setHeader('Content-Type', receipt.contentType);
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="${receipt.filename}"`,
+      );
+      res.setHeader('Content-Length', String(receipt.buffer.length));
+      res.status(200).send(receipt.buffer);
+    } catch (error) {
+      next(error);
+    }
+  }
+
   return {
     createInvoiceHandler,
     listInvoicesHandler,
     getInvoiceHandler,
     cancelInvoiceHandler,
     getPublicInvoiceHandler,
+    getInvoiceReceiptHandler,
   };
 }
 
@@ -147,3 +178,4 @@ export const listInvoicesHandler = defaultController.listInvoicesHandler;
 export const getInvoiceHandler = defaultController.getInvoiceHandler;
 export const cancelInvoiceHandler = defaultController.cancelInvoiceHandler;
 export const getPublicInvoiceHandler = defaultController.getPublicInvoiceHandler;
+export const getInvoiceReceiptHandler = defaultController.getInvoiceReceiptHandler;

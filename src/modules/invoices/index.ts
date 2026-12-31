@@ -4,6 +4,7 @@
  */
 
 export * from './invoices.service.js';
+export * from './receipt.service.js';
 export * from './invoices.controller.js';
 export * from './invoices.routes.js';
 

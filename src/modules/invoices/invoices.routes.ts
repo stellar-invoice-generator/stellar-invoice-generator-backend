@@ -81,6 +81,12 @@ export function createInvoicesRouter(options: CreateInvoicesRouterOptions = {}):
     controller.listInvoicesHandler,
   );
   router.get(
+    '/:id/receipt',
+    guard,
+    validateParams(UuidParamSchema),
+    controller.getInvoiceReceiptHandler,
+  );
+  router.get(
     '/:id',
     guard,
     validateParams(UuidParamSchema),
