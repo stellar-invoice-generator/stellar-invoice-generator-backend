@@ -32,14 +32,15 @@ import {
 import {
   CreateInvoiceSchema,
   ListInvoicesQuerySchema,
+  resolveDateQueryBoundary,
 } from '../../schemas/index.js';
 import { buildPaymentUri } from '../../stellar/paymentUri/paymentUri.service.js';
 import {
   CreateInvoiceDTO,
   InvoiceDTO,
   InvoiceItemDTO,
+  InvoiceListResult,
   InvoiceStatus,
-  PaginatedResult,
   PublicInvoiceDTO,
 } from '../../types/index.js';
 import {
@@ -57,6 +58,10 @@ export const MAX_REFERENCE_ATTEMPTS = 5;
 
 export interface ListInvoicesFilter {
   status?: InvoiceStatus;
+  assetCode?: string;
+  search?: string;
+  from?: string | Date;
+  to?: string | Date;
   page?: number;
   limit?: number;
 }
@@ -282,13 +287,14 @@ export async function getInvoiceById(
 }
 
 /**
- * Step 56: Lists invoices for a merchant with optional status filtering and pagination.
+ * Step 56: Lists invoices for a merchant with optional status, assetCode, search,
+ * date-range (`from`/`to`), and pagination filters.
  */
 export async function listInvoices(
   merchantId: string,
   filter: ListInvoicesFilter = {},
   client: typeof prisma = prisma,
-): Promise<PaginatedResult<InvoiceDTO>> {
+): Promise<InvoiceListResult> {
   const scopedMerchantId = assertMerchantId(merchantId);
 
   const parsedFilter = ListInvoicesQuerySchema.safeParse(filter);
@@ -299,11 +305,32 @@ export async function listInvoices(
     );
   }
 
-  const { page, limit, status } = parsedFilter.data;
+  const { page, limit, status, assetCode, search, from, to } = parsedFilter.data;
   const skip = (page - 1) * limit;
+
+  const fromDate = from !== undefined ? resolveDateQueryBoundary(from, 'start') : null;
+  const toDate = to !== undefined ? resolveDateQueryBoundary(to, 'end') : null;
+
   const where = {
     merchantId: scopedMerchantId,
     ...(status ? { status } : {}),
+    ...(assetCode ? { assetCode } : {}),
+    ...(fromDate || toDate
+      ? {
+          createdAt: {
+            ...(fromDate ? { gte: fromDate } : {}),
+            ...(toDate ? { lte: toDate } : {}),
+          },
+        }
+      : {}),
+    ...(search
+      ? {
+          OR: [
+            { reference: { contains: search, mode: 'insensitive' as const } },
+            { description: { contains: search, mode: 'insensitive' as const } },
+          ],
+        }
+      : {}),
   };
 
   const [records, total] = await Promise.all([
@@ -318,9 +345,11 @@ export async function listInvoices(
   ]);
 
   const totalPages = total === 0 ? 0 : Math.ceil(total / limit);
+  const data = (records as unknown as InvoiceRecord[]).map(toInvoiceDTO);
 
   return {
-    items: (records as unknown as InvoiceRecord[]).map(toInvoiceDTO),
+    data,
+    items: data,
     pagination: {
       page,
       limit,

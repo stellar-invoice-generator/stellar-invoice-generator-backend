@@ -99,8 +99,87 @@ export const PaginationQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(20),
 });
 
+const DATE_ONLY_REGEX = /^(\d{4})-(\d{2})-(\d{2})$/;
+const ISO_DATETIME_REGEX =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
+
+/**
+ * Parses an ISO-8601 date (`YYYY-MM-DD`) or full datetime string (or Date instance)
+ * into a validated UTC Date boundary.
+ * For date-only strings, `start` maps to 00:00:00.000Z and `end` maps to 23:59:59.999Z.
+ */
+export function resolveDateQueryBoundary(
+  value: string | Date,
+  boundary: 'start' | 'end',
+): Date | null {
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? null : value;
+  }
+
+  const trimmed = value.trim();
+  const dateOnlyMatch = DATE_ONLY_REGEX.exec(trimmed);
+  if (dateOnlyMatch) {
+    const year = Number(dateOnlyMatch[1]);
+    const month = Number(dateOnlyMatch[2]);
+    const day = Number(dateOnlyMatch[3]);
+    const hours = boundary === 'start' ? 0 : 23;
+    const minutes = boundary === 'start' ? 0 : 59;
+    const seconds = boundary === 'start' ? 0 : 59;
+    const ms = boundary === 'start' ? 0 : 999;
+
+    const candidate = new Date(Date.UTC(year, month - 1, day, hours, minutes, seconds, ms));
+    if (
+      Number.isNaN(candidate.getTime()) ||
+      candidate.getUTCFullYear() !== year ||
+      candidate.getUTCMonth() !== month - 1 ||
+      candidate.getUTCDate() !== day
+    ) {
+      return null;
+    }
+    return candidate;
+  }
+
+  if (ISO_DATETIME_REGEX.test(trimmed)) {
+    const candidate = new Date(trimmed);
+    return Number.isNaN(candidate.getTime()) ? null : candidate;
+  }
+
+  return null;
+}
+
+const QueryDateSchema = z.union([z.date(), z.string().trim().min(1)]).refine(
+  (val) => resolveDateQueryBoundary(val, 'start') !== null,
+  'Must be a valid ISO-8601 date (YYYY-MM-DD) or datetime with timezone',
+);
+
 export const ListInvoicesQuerySchema = PaginationQuerySchema.extend({
   status: z.enum(INVOICE_STATUSES).optional(),
+  assetCode: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(/^[A-Z0-9]{1,12}$/, 'Asset code must be 1-12 alphanumeric characters')
+    .optional(),
+  search: z
+    .string()
+    .trim()
+    .min(1, 'Search query must not be empty')
+    .max(100, 'Search query must be at most 100 characters')
+    .optional(),
+  from: QueryDateSchema.optional(),
+  to: QueryDateSchema.optional(),
+}).superRefine((data, ctx) => {
+  if (data.from !== undefined && data.to !== undefined) {
+    const fromDate = resolveDateQueryBoundary(data.from, 'start');
+    const toDate = resolveDateQueryBoundary(data.to, 'end');
+    if (fromDate && toDate && fromDate.getTime() > toDate.getTime()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['to'],
+        message: 'End date ("to") must be greater than or equal to start date ("from")',
+      });
+    }
+  }
 });
 
 export type CreateCustomerInput = z.infer<typeof CreateCustomerSchema>;

@@ -217,13 +217,55 @@
     "/api/v1/invoices": {
       "get": {
         "tags": ["Invoices"],
-        "summary": "List merchant invoices with optional status filter",
+        "summary": "List merchant invoices with search, date-range filtering, and pagination",
         "security": [{ "ApiKeyAuth": [] }, { "BearerAuth": [] }],
         "parameters": [
-          { "name": "status", "in": "query", "schema": { "type": "string", "enum": ["PENDING", "PARTIALLY_PAID", "PAID", "OVERPAID", "EXPIRED", "CANCELLED"] } }
+          {
+            "name": "page",
+            "in": "query",
+            "description": "1-based page number",
+            "schema": { "type": "integer", "minimum": 1, "default": 1 }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Maximum number of invoices per page (1-100)",
+            "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 20 }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Filter by invoice lifecycle status",
+            "schema": { "type": "string", "enum": ["PENDING", "PARTIALLY_PAID", "PAID", "OVERPAID", "EXPIRED", "CANCELLED"] }
+          },
+          {
+            "name": "assetCode",
+            "in": "query",
+            "description": "Filter by Stellar asset code (case-insensitive, e.g. XLM, USDC)",
+            "schema": { "type": "string", "pattern": "^[A-Za-z0-9]{1,12}$", "example": "USDC" }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive substring search against invoice reference or description",
+            "schema": { "type": "string", "minLength": 1, "maxLength": 100, "example": "INV-8F3K2A" }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "Filter invoices created on or after this ISO-8601 date (YYYY-MM-DD) or datetime",
+            "schema": { "type": "string", "format": "date-time", "example": "2026-01-01" }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "Filter invoices created on or before this ISO-8601 date (YYYY-MM-DD, inclusive end of day) or datetime",
+            "schema": { "type": "string", "format": "date-time", "example": "2026-12-31" }
+          }
         ],
         "responses": {
-          "200": { "description": "List of invoices" }
+          "200": { "description": "Paginated list of matching invoices ({ data, items, pagination })" },
+          "400": { "description": "Invalid query parameters (e.g. invalid status, assetCode, or from > to)" }
         }
       },
       "post": {

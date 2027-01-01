@@ -86,6 +86,46 @@ describe('Step 51: CreateInvoiceSchema & ListInvoicesQuerySchema', () => {
 
     expect(() => ListInvoicesQuerySchema.parse({ status: 'UNKNOWN_STATUS' })).toThrow();
   });
+
+  it('should parse and validate assetCode, search, and ISO date-range (from/to) query params', () => {
+    const parsed = ListInvoicesQuerySchema.parse({
+      status: 'PENDING',
+      assetCode: ' usdc ',
+      search: '  INV-8F3K2A  ',
+      from: '2026-01-01',
+      to: '2026-01-31',
+      page: '1',
+      limit: '25',
+    });
+
+    expect(parsed).toEqual({
+      status: 'PENDING',
+      assetCode: 'USDC',
+      search: 'INV-8F3K2A',
+      from: '2026-01-01',
+      to: '2026-01-31',
+      page: 1,
+      limit: 25,
+    });
+
+    // Full ISO-8601 datetime with timezone offset
+    const parsedIso = ListInvoicesQuerySchema.parse({
+      from: '2026-03-01T00:00:00Z',
+      to: '2026-03-15T12:30:00+02:00',
+    });
+    expect(parsedIso.from).toBe('2026-03-01T00:00:00Z');
+    expect(parsedIso.to).toBe('2026-03-15T12:30:00+02:00');
+
+    // Rejects invalid calendar date, invalid assetCode, and inverted range (from > to)
+    expect(() => ListInvoicesQuerySchema.parse({ from: '2026-02-30' })).toThrow();
+    expect(() => ListInvoicesQuerySchema.parse({ to: 'not-a-date' })).toThrow();
+    expect(() => ListInvoicesQuerySchema.parse({ assetCode: 'BAD$CODE' })).toThrow();
+    expect(() =>
+      ListInvoicesQuerySchema.parse({ from: '2026-05-10', to: '2026-05-01' }),
+    ).toThrow(/End date/);
+    expect(() => ListInvoicesQuerySchema.parse({ search: '   ' })).toThrow();
+    expect(() => ListInvoicesQuerySchema.parse({ search: 'x'.repeat(101) })).toThrow();
+  });
 });
 
 describe('Step 52–58: Invoices Service Lifecycle', () => {
@@ -252,8 +292,91 @@ describe('Step 52–58: Invoices Service Lifecycle', () => {
         take: 10,
       }),
     );
+    expect(listed.data).toHaveLength(1);
     expect(listed.items).toHaveLength(1);
-    expect(listed.pagination.total).toBe(1);
+    expect(listed.pagination).toEqual({ page: 1, limit: 10, total: 1, totalPages: 1 });
+  });
+
+  it('Issue #3: should filter listInvoices by assetCode, search (reference/description), date range, and pagination', async () => {
+    const createdAt = new Date('2026-06-15T10:00:00.000Z');
+    const sampleRecord = {
+      id: invoiceId,
+      merchantId: merchantAId,
+      customerId: null,
+      reference: 'INV-SEARCH1',
+      amount: '250.0000000',
+      amountPaid: '0.0000000',
+      assetCode: 'USDC',
+      assetIssuer: TESTNET_USDC_ISSUER,
+      description: 'Enterprise Retainer June',
+      dueDate: futureDate,
+      status: 'PENDING' as InvoiceStatus,
+      paymentLink: null,
+      createdAt,
+      paidDate: null,
+      updatedAt: createdAt,
+      items: [],
+    };
+
+    const findMany = vi.fn().mockResolvedValue([sampleRecord]);
+    const count = vi.fn().mockResolvedValue(25);
+    const mockPrisma = { invoice: { findMany, count } } as unknown as typeof prisma;
+
+    const result = await listInvoices(
+      merchantAId,
+      {
+        status: 'PENDING',
+        assetCode: 'usdc',
+        search: 'retainer',
+        from: '2026-06-01',
+        to: '2026-06-30',
+        page: 2,
+        limit: 10,
+      },
+      mockPrisma,
+    );
+
+    const expectedWhere = {
+      merchantId: merchantAId,
+      status: 'PENDING',
+      assetCode: 'USDC',
+      createdAt: {
+        gte: new Date('2026-06-01T00:00:00.000Z'),
+        lte: new Date('2026-06-30T23:59:59.999Z'),
+      },
+      OR: [
+        { reference: { contains: 'retainer', mode: 'insensitive' } },
+        { description: { contains: 'retainer', mode: 'insensitive' } },
+      ],
+    };
+
+    expect(findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expectedWhere,
+        skip: 10,
+        take: 10,
+        orderBy: { createdAt: 'desc' },
+      }),
+    );
+    expect(count).toHaveBeenCalledWith({ where: expectedWhere });
+    expect(result.data).toHaveLength(1);
+    expect(result.data[0].reference).toBe('INV-SEARCH1');
+    expect(result.items).toEqual(result.data);
+    expect(result.pagination).toEqual({
+      page: 2,
+      limit: 10,
+      total: 25,
+      totalPages: 3,
+    });
+
+    // Rejects inverted date range with BadRequestError
+    await expect(
+      listInvoices(
+        merchantAId,
+        { from: '2026-07-01', to: '2026-06-01' },
+        mockPrisma,
+      ),
+    ).rejects.toThrow(BadRequestError);
   });
 
   it('Step 57: should cancel PENDING invoices and reject cancellation of non-PENDING invoices', async () => {
@@ -403,13 +526,34 @@ describe('Step 59–62: Invoices HTTP Integration & Public Rate Limiting', () =>
           return inv;
         },
         listInvoices: async (merchantId, filter) => {
-          const items = Array.from(store.values()).filter(
-            (inv) =>
-              inv.merchantId === merchantId && (!filter?.status || inv.status === filter.status),
-          );
+          const page = filter?.page ?? 1;
+          const limit = filter?.limit ?? 20;
+          const searchLower = filter?.search?.toLowerCase();
+          const filtered = Array.from(store.values()).filter((inv) => {
+            if (inv.merchantId !== merchantId) return false;
+            if (filter?.status && inv.status !== filter.status) return false;
+            if (filter?.assetCode && inv.assetCode !== filter.assetCode.toUpperCase()) return false;
+            if (
+              searchLower &&
+              !inv.reference.toLowerCase().includes(searchLower) &&
+              !inv.description.toLowerCase().includes(searchLower)
+            ) {
+              return false;
+            }
+            return true;
+          });
+          const total = filtered.length;
+          const start = (page - 1) * limit;
+          const items = filtered.slice(start, start + limit);
           return {
+            data: items,
             items,
-            pagination: { page: 1, limit: 20, total: items.length, totalPages: items.length ? 1 : 0 },
+            pagination: {
+              page,
+              limit,
+              total,
+              totalPages: total === 0 ? 0 : Math.ceil(total / limit),
+            },
           };
         },
         cancelInvoice: async (merchantId, id) => {
@@ -512,8 +656,35 @@ describe('Step 59–62: Invoices HTTP Integration & Public Rate Limiting', () =>
       headers: { 'X-API-Key': 'key-a' },
     });
     expect(listCancelled.status).toBe(200);
-    const listJson = (await listCancelled.json()) as { data: { items: InvoiceDTO[] } };
+    const listJson = (await listCancelled.json()) as {
+      data: {
+        data: InvoiceDTO[];
+        items: InvoiceDTO[];
+        pagination: { page: number; limit: number; total: number; totalPages: number };
+      };
+    };
     expect(listJson.data.items).toHaveLength(1);
+    expect(listJson.data.data).toHaveLength(1);
+    expect(listJson.data.pagination.total).toBe(1);
+
+    // Search + assetCode + date-range query params via HTTP
+    const searchRes = await fetch(
+      `${baseUrl}/api/v1/invoices?assetCode=xlm&search=Design&from=2025-01-01&to=2030-12-31&page=1&limit=5`,
+      { headers: { 'X-API-Key': 'key-a' } },
+    );
+    expect(searchRes.status).toBe(200);
+    const searchJson = (await searchRes.json()) as {
+      data: { data: InvoiceDTO[]; pagination: { limit: number; total: number } };
+    };
+    expect(searchJson.data.data).toHaveLength(1);
+    expect(searchJson.data.pagination.limit).toBe(5);
+
+    // Invalid date range returns HTTP 400
+    const badRangeRes = await fetch(
+      `${baseUrl}/api/v1/invoices?from=2026-08-10&to=2026-08-01`,
+      { headers: { 'X-API-Key': 'key-a' } },
+    );
+    expect(badRangeRes.status).toBe(400);
   });
 
   it('should expose public invoice lookup by reference and enforce rate limiting (429)', async () => {

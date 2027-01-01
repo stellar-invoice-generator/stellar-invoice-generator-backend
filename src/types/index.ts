@@ -102,7 +102,12 @@ export interface PaginationMeta {
 
 export interface PaginatedResult<T> {
   items: T[];
+  data?: T[];
   pagination: PaginationMeta;
+}
+
+export interface InvoiceListResult extends PaginatedResult<InvoiceDTO> {
+  data: InvoiceDTO[];
 }
 
 export interface InvoiceDTO {
